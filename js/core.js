@@ -1,7 +1,8 @@
-/* MedicalCAD core: templating, state store, hash-chained audit log, shared helpers. */
+/* CairnMEDICAD core: templating, state store, hash-chained audit log, shared helpers. */
 (() => {
   'use strict';
   const MC = (window.MC = { views: {}, actions: {}, changes: {}, tab: {} });
+  // The storage keys keep the site's first name, so hospitals already set up still open.
   const KEY = 'medicalcad.v2', SESSION = 'medicalcad.session';
 
   /* ---------- safe templating: every interpolated value is escaped ---------- */
@@ -20,7 +21,7 @@
   const pad = (n) => String(n).padStart(2, '0');
   const time = (t) => { if (!t) return '–'; const d = new Date(t); return pad(d.getHours()) + ':' + pad(d.getMinutes()); };
   const clock = (t) => { const d = new Date(t); return time(t) + ':' + pad(d.getSeconds()); };
-  const date = (t) => new Date(t).toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
+  const date = (t) => new Date(t).toLocaleDateString(undefined, { day: 'numeric', month: 'short', ...(new Date(t).getFullYear() === new Date().getFullYear() ? {} : { year: 'numeric' }) });
   const stamp = (t) => { if (!t) return '–'; return new Date(t).toDateString() === new Date().toDateString() ? time(t) : date(t) + ' ' + time(t); };
   const full = (t) => new Date(t).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }) + ' ' + clock(t);
   const dur = (ms) => {
@@ -177,7 +178,7 @@
   const openSlot = async (pw, sl) => { const k = await derive(pw, unb64(sl.salt), sl.iter); try { return openBytes(k, sl.key); } catch (e) { return null; } };
   const cleanName = (t) => t.trim().toLowerCase();
   const nameProblem = (n) => (/^[a-z0-9][a-z0-9._-]{1,31}$/.test(n) ? '' : 'Usernames are 2 to 32 letters, numbers, dots, dashes or underscores.');
-  const WEAK = /^(password|passw0rd|qwerty|letmein|welcome|hospital|medicalcad|12345|admin|abc123)/i;
+  const WEAK = /^(password|passw0rd|qwerty|letmein|welcome|hospital|medicalcad|cairn|12345|admin|abc123)/i;
   const passProblem = (pw, name) => (pw.length < 10 ? 'Use at least 10 characters.' : WEAK.test(pw) || /^(.)\1+$/.test(pw) ? 'That password is too easy to guess.' : name && name.length > 3 && pw.toLowerCase().includes(name) ? 'Leave your username out of the password.' : '');
   const codeGen = (groups) => { const A = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789', r = []; while (r.length < groups * 4) { const x = rand(1)[0]; if (x < 248) r.push(A[x % 31]); } return r.join('').match(/.{4}/g).join('-'); };
   const cleanCode = (t) => t.toUpperCase().replace(/[^A-Z0-9]/g, '');
@@ -230,6 +231,9 @@
       const { temp, ...clean } = rec;
       return commit(action, rec.name, `${rec.username}, ${MC.ROLES[rec.role].label}`, (s) => { const u = s.users.find((x) => x.id === rec.id); if (u) Object.assign(u, clean); else s.users.push(clean); return true; }, { vault: v });
     },
+    /* Accounts from an import, all saved together with the records. */
+    addSlots: async (list, step) => { const v = vault(); for (let i = 0; i < list.length; i++) { step(i + 1); v.users[list[i].username] = await slot(list[i].pw, { id: list[i].id, temp: true }); } return v; },
+    dropSlots: (names) => { const v = vault(); names.forEach((n) => delete v.users[n]); return v; },
     checkPassword: async (password) => { const sl = vault().users[MC.user().username]; return !!sl && !!(await openSlot(password, sl)); },
     /* A second person confirms with their own password, on this screen. */
     vouch: async (id, password) => { const u = S.users.find((x) => x.id === id && x.active), sl = u && vault().users[u.username]; return !!sl && !!(await openSlot(password, sl)); },
@@ -239,7 +243,7 @@
     backup: () => JSON.stringify({ medicalcad: 2, org: vault().org, saved: Date.now(), vault: vault(), data: ls('.data') }),
     /* A backup stays locked: it opens with the accounts that were in it. */
     restore: (d) => {
-      if (!d || d.medicalcad !== 2 || typeof d.data !== 'string' || !d.vault || !d.vault.users || !d.vault.recovery || !Object.keys(d.vault.users).length) throw new Error('That file is not a MedicalCAD backup.');
+      if (!d || d.medicalcad !== 2 || typeof d.data !== 'string' || !d.vault || !d.vault.users || !d.vault.recovery || !Object.keys(d.vault.users).length) throw new Error('That file is not a CairnMEDICAD backup.');
       writeAll({ '.data': d.data, '.vault': JSON.stringify(d.vault), '.rev': uid() }); localStorage.removeItem(KEY + '.fail'); forget();
     },
     erase: () => { ['.data', '.vault', '.rev', '.fail'].forEach((k) => localStorage.removeItem(KEY + k)); forget(); },
@@ -248,7 +252,7 @@
   /* ---------- roles ---------- */
   const CLIN = ['overview', 'ed', 'beds', 'patients', 'orders', 'surgery', 'code', 'handoff', 'dispatch', 'logbook', 'reports', 'settings'];
   const ROLES = {
-    admin: { label: 'Administrator', can: ['*'], pages: [...CLIN, 'audit'] },
+    admin: { label: 'Administrator', can: ['*'], pages: [...CLIN, 'audit', 'import'] },
     physician: { label: 'Physician', can: ['order', 'sign', 'note', 'vitals', 'med', 'result', 'dispo', 'bed', 'register', 'code', 'or', 'log', 'ack'], pages: CLIN },
     nurse: { label: 'Nurse', can: ['order', 'note', 'vitals', 'med', 'bed', 'register', 'code', 'or', 'log', 'ack', 'collect'], pages: CLIN },
     dispatcher: { label: 'Dispatcher', can: ['dispatch', 'log'], pages: ['dispatch', 'overview', 'logbook', 'settings'] },
@@ -275,7 +279,7 @@
 
   /* ---------- lookups ---------- */
   const P = (id) => S.patients.find((p) => p.id === id);
-  const U = (id) => { const u = S.users.find((x) => x.id === id); return u ? u.name : '–'; };
+  const U = (id) => { if (id && id.startsWith('ext:')) return id.slice(4); const u = S.users.find((x) => x.id === id); return u ? u.name : '–'; };
   const inHouse = () => S.patients.filter((p) => p.enc && p.enc.status !== 'discharged');
   const bedOf = (p) => S.beds.find((b) => b.pid === p.id);
   const lastVitals = (p) => p.vitals[p.vitals.length - 1];

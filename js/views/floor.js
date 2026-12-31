@@ -12,6 +12,7 @@
       p.orders.forEach((o) => {
         if (o.result && !o.ack) add(MC.isCrit(o) ? 0 : MC.isAbn(o) ? 2 : 3, clin, MC.isCrit(o) ? `Critical ${o.name}` : `${o.name} result`, who, o.result.at, ui.btn('ack', 'Mark reviewed', { id, oid: o.id }, 'sm'), p);
         if (o.cosign) add(2, ['physician'], `Co-sign ${o.name}`, who, o.at, ui.btn('cosign', 'Co-sign', { id, oid: o.id }, 'sm'), p);
+        if (MC.lastUnknown(o)) add(1, ['nurse'], `${o.name}: last dose not known`, who, p.enc.arrived, h`<a class="btn sm" href="#/patient/${id}/meds">Check</a>`, p);
         const due = MC.nextDue(o); if (due && now() - due > 30 * MIN) add(1, ['nurse'], `${o.name} overdue`, who, due, ui.btn('give', 'Chart dose', { id, oid: o.id }, 'sm'), p);
       });
       if (n && n.level !== 'low' && e.newsAck !== v.at) add(n.level === 'high' ? 0 : 1, clin, `NEWS2 ${n.total}`, who, v.at, ui.btn('news-ack', 'Respond', { id }, 'sm'), p);
@@ -28,7 +29,7 @@
   const checklist = () => {
     if (!MC.can('settings') || MC.S.settings.setupDone || MC.S.demo) return ''; const S = MC.S;
     const items = [[S.settings.hospital, 'Set the hospital’s location', 'Centres the map and works out travel times', ui.btn('hospital-place', 'Set location', {}, 'sm')], [S.beds.length, 'Add your beds', 'Fills the bed board, ward by ward', ui.btn('add-beds', 'Add beds', {}, 'sm')], [S.units.length, 'Add your ambulances', 'So calls have someone to send', ui.btn('add-unit', 'Add ambulance', {}, 'sm')], [S.users.filter((u) => u.active).length > 1, 'Add your staff', 'Each person gets their own sign-in and role', ui.btn('user', 'Add person', {}, 'sm')]], n = items.filter((x) => x[0]).length;
-    return h`<section class="card setup"><div class="sh"><h2>${n === 4 ? 'Your hospital is ready' : 'Get your hospital running'} <span class="muted">${n} of 4 done</span></h2>${ui.btn('setup-done', n === 4 ? 'Close' : 'Hide this', {}, 'sm ghost')}</div><ol>${items.map(([done, t, d, b]) => h`<li class="${done ? 'done' : ''}"><span class="tick" aria-hidden="true"></span><div><b>${t}</b><small>${done ? 'Done' : d}</small></div>${b}</li>`)}</ol></section>`;
+    return h`<section class="card setup"><div class="sh"><h2>${n === 4 ? 'Your hospital is ready' : 'Get your hospital running'} <span class="muted">${n} of 4 done</span></h2>${ui.btn('setup-done', n === 4 ? 'Close' : 'Hide this', {}, 'sm ghost')}</div><ol>${items.map(([done, t, d, b]) => h`<li class="${done ? 'done' : ''}"><span class="tick" aria-hidden="true"></span><div><b>${t}</b><small>${done ? 'Done' : d}</small></div>${b}</li>`)}</ol><p class="impn">Coming from another CAD? <a href="#/import">Import your old records from CSV</a> and most of this is filled in for you.</p></section>`;
   };
   A['setup-done'] = () => { if (need('settings')) commit('Setup list closed', '', '', (s) => { s.settings.setupDone = true; }); };
   MC.views.overview = () => {

@@ -7,10 +7,12 @@
   const I = {
     truck: 'M2 6h12v11H2zM14 10h4l4 4v3h-8M7 19a2 2 0 100-4 2 2 0 000 4zM17 19a2 2 0 100-4 2 2 0 000 4zM5 10h6M8 8v4', home: 'M3 11l9-7 9 7v9h-6v-6H9v6H3z', radio: 'M12 13a1 1 0 100-2 1 1 0 000 2zM8 16a6 6 0 010-8M16 8a6 6 0 010 8M5 19a10 10 0 010-14M19 5a10 10 0 010 14', board: 'M3 5h18v14H3zM3 10h18M9 10v9',
     bed: 'M3 6v13M3 15h18v4M21 15v-2a3 3 0 00-3-3h-7v5M7 12a1.5 1.5 0 100-3 1.5 1.5 0 000 3', people: 'M9 11a3.5 3.5 0 100-7 3.5 3.5 0 000 7zM2.5 20a6.5 6.5 0 0113 0M16 4.500a3.500 3.500 0 010 6.500M18 14a6 6 0 013.500 6',
-    flask: 'M9 3h6M10 3v6l-5 9a2 2 0 002 3h10a2 2 0 002-3l-5-9V3M7.500 15h9', knife: 'M4 20l9-9M13 11l3 3c4-3 5-7 4-10-3 0-6 3-7 7z', pulse: 'M2 12h5l2-6 4 13 3-9 1.500 2H22',
+    download: 'M12 4v11m-5-5l5 5 5-5M4 20h16', flask: 'M9 3h6M10 3v6l-5 9a2 2 0 002 3h10a2 2 0 002-3l-5-9V3M7.500 15h9', knife: 'M4 20l9-9M13 11l3 3c4-3 5-7 4-10-3 0-6 3-7 7z', pulse: 'M2 12h5l2-6 4 13 3-9 1.500 2H22',
     swap: 'M4 8h14l-4-4M20 16H6l4 4', book: 'M5 4h13v16H6.500A1.500 1.500 0 015 18.500zM9 8h5M9 12h5', chart: 'M4 4v16h16M8 16v-4M12 16V8M16 16v-6', shield: 'M12 3l8 3v6c0 5-3.500 8-8 9-4.500-1-8-4-8-9V6zM9 12l2 2 4-4',
     gear: 'M4 7h10M18 7h2M4 17h2M10 17h10M16 9a2 2 0 100-4 2 2 0 000 4zM8 19a2 2 0 100-4 2 2 0 000 4z', search: 'M11 18a7 7 0 100-14 7 7 0 000 14zM16 16l5 5', x: 'M6 6l12 12M18 6L6 18', menu: 'M4 7h16M4 12h16M4 17h16',
   };
+  /* The mark: a cairn, stones stacked by many hands to show the way. */
+  const mark = raw('<svg class="mark" viewBox="0 0 64 64" aria-hidden="true"><rect x="7" y="42" width="50" height="15" rx="7.500"/><rect x="14" y="25" width="37" height="14" rx="7"/><rect x="22" y="9" width="21" height="13" rx="6.500"/></svg>');
   const icon = (n) => raw(`<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="${I[n]}"/></svg>`);
 
   let toastTimer;
@@ -109,5 +111,5 @@
     </svg></figure>`;
   };
 
-  Object.assign(MC, { $, icon, toast, hush, dialog, confirm, field, check, ui: { esi, pri, newsBadge, tag, since, who, link, empty, btn, head, seg, hbars, cols, trend } });
+  Object.assign(MC, { $, mark, icon, toast, hush, dialog, confirm, field, check, ui: { esi, pri, newsBadge, tag, since, who, link, empty, btn, head, seg, hbars, cols, trend } });
 })();

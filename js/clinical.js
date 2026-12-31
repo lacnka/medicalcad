@@ -24,7 +24,7 @@
   /* Returns null where NEWS2 does not apply (under 16, pregnancy) or a parameter is missing. */
   const news = (p, v) => {
     if (!v || age(p.dob) < 16 || p.pregnant) return null;
-    if (['rr', 'spo2', 'sbp', 'hr', 'temp'].some((k) => typeof v[k] !== 'number') || !v.acvpu) return null;
+    if (['rr', 'spo2', 'o2', 'sbp', 'hr', 'temp'].some((k) => typeof v[k] !== 'number') || !v.acvpu) return null;
     const parts = newsParts(v, p.spo2Scale2), total = Object.values(parts).reduce((a, b) => a + b, 0);
     const red = Object.values(parts).includes(3);
     const level = total >= 7 ? 'high' : total >= 5 ? 'medium' : red ? 'red' : 'low';
@@ -125,15 +125,17 @@
     'Discharge summary': 'REASON FOR VISIT\n{complaint}\n\nPROBLEMS\n{problems}\n\nCOURSE\n\n\nRESULTS\n{results}\n\nMEDICATIONS\n{meds}\n\nALLERGIES\n{allergies}\n\nVITALS AT DISCHARGE\n{vitals}\n\nFOLLOW-UP AND RETURN PRECAUTIONS\n',
     Consult: 'QUESTION ASKED\n\n\nFINDINGS\n{vitals}\n{results}\n\nRECOMMENDATIONS\n',
   };
+  /* Imported sets can have gaps; those show as a dash. */
+  const has = (x, d) => (typeof x === 'number' ? (d ? x.toFixed(d) : x) : '–'), vitalsText = (v) => `HR ${has(v.hr)}, BP ${has(v.sbp)}/${has(v.dbp)}, RR ${has(v.rr)}, SpO₂ ${has(v.spo2)}%, ${has(v.temp, 1)} °C`;
   const vitalsLine = (p) => {
     const v = MC.lastVitals(p); if (!v) return 'No vitals charted.';
     const n = news(p, v);
-    return `Vitals ${MC.stamp(v.at)}: HR ${v.hr}, BP ${v.sbp}/${v.dbp}, RR ${v.rr}, SpO₂ ${v.spo2}% ${v.o2 ? 'on ' + v.o2 + ' L' : 'on air'}, temp ${v.temp.toFixed(1)} °C, ${v.acvpu}${n ? ', NEWS2 ' + n.total : ''}`;
+    return `Vitals ${MC.stamp(v.at)}: ${vitalsText(v)}, ${v.o2 ? 'on ' + v.o2 + ' L' : v.o2 === 0 ? 'on air' : 'oxygen not recorded'}${v.acvpu ? ', ' + v.acvpu : ''}${n ? ', NEWS2 ' + n.total : ''}`;
   };
   const fillNote = (p, type) => {
     const res = p.orders.filter((o) => o.result).slice(-6).map((o) => {
       const ab = (o.result.values || []).filter((v) => v.flag).map((v) => `${v.name} ${v.val} ${v.unit}`.trim());
-      return `${o.name}: ${o.result.text || (ab.length ? ab.join(', ') : 'within range')}`;
+      return `${o.name}: ${o.result.text || (ab.length ? ab.join(', ') : (o.result.values || []).every((v) => typeof v.lo === 'number' || typeof v.hi === 'number') ? 'within range' : o.result.values.map((v) => `${v.name} ${v.val} ${v.unit}`.trim()).join(', '))}`;
     }).join('\n') || 'No results yet.';
     const map = {
       vitals: vitalsLine(p), results: res, complaint: p.enc.complaint, problems: p.problems.join(', ') || 'none recorded',
@@ -145,11 +147,13 @@
 
   /* Next scheduled dose, or null when nothing is due on a clock. */
   const nextDue = (o) => {
-    if (o.type !== 'med' || o.status !== 'active' || o.freq === 'PRN' || o.freq === 'continuous') return null;
+    if (o.type !== 'med' || o.status !== 'active' || o.freq === 'PRN' || o.freq === 'continuous' || !(o.freq in FREQ)) return null;
     const done = (o.admin || []).filter((a) => a.action !== 'late'), last = done[done.length - 1];
-    if (!last) return o.at;
+    if (!last) return o.imp ? null : o.at; // an imported order may have been given elsewhere: see lastUnknown
     return FREQ[o.freq] ? last.at + FREQ[o.freq] * HOUR : null;
   };
+
+  const lastUnknown = (o) => !!o.imp && o.type === 'med' && o.status === 'active' && !!FREQ[o.freq] && !(o.admin || []).length;
 
   const CALLS = [
     ['Cardiac arrest', 1], ['Chest pain', 1], ['Stroke symptoms', 1], ['Breathing difficulty', 1], ['Major trauma', 1], ['Unconscious', 1], ['Road collision', 2], ['Seizure', 2], ['Overdose', 2],
@@ -157,5 +161,5 @@
   ];
   const ESI = { 1: 'Immediate', 2: 'Emergent', 3: 'Urgent', 4: 'Less urgent', 5: 'Non-urgent' };
 
-  Object.assign(MC, { news, NEWS_ADVICE, LABS, IMAGING, NURSING, flag, isCrit, isAbn, MEDS, med, ROUTES, FREQ, checkMed, activeMeds, SETS, NOTES, fillNote, vitalsLine, nextDue, CALLS, ESI });
+  Object.assign(MC, { news, NEWS_ADVICE, LABS, IMAGING, NURSING, flag, isCrit, isAbn, MEDS, med, ROUTES, FREQ, checkMed, activeMeds, SETS, NOTES, fillNote, has, vitalsText, vitalsLine, nextDue, lastUnknown, CALLS, ESI });
 })();

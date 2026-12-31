@@ -1,4 +1,4 @@
-# MedicalCAD
+# CairnMEDICAD
 
 A hospital command centre that runs in the browser: ambulance dispatch on a street map, emergency department board, beds, patient charts, orders, medications, surgery, code recorder, handoff, logbook, reports and an audit log.
 
@@ -12,7 +12,7 @@ It starts empty. You create the hospital and its first administrator, then add y
 2. Under **Build and deployment**, choose **Deploy from a branch**.
 3. Pick the branch that holds these files and the **/ (root)** folder, then **Save**.
 
-The site appears at `https://<your-username>.github.io/medicalcad/` after a minute or two. You can also just open `index.html` on your computer.
+The site appears at `https://<your-username>.github.io/<repository-name>/` after a minute or two. You can also just open `index.html` on your computer.
 
 ## First run
 
@@ -22,6 +22,20 @@ The site appears at `https://<your-username>.github.io/medicalcad/` after a minu
 4. Give each person their username and temporary password. They choose their own at first sign-in.
 
 To train people first, use **Settings → Add practice data**. It adds fictional patients and calls beside your own setup, and removes them again in one step.
+
+## Moving from another CAD
+
+Go to **Import data** (administrators only) and drop in the CSV files your old system exports, all at once if you like.
+
+- **What it takes:** patients and visits, allergies, problems, medications, vitals, lab and imaging results, notes, calls, ambulances, beds, staff accounts, surgery cases and logbook entries.
+- **Column names don't have to match.** Common ones are recognised and you can correct the rest. Columns with no place of their own can be kept as extra details.
+- **Nothing is saved until you press Import.** First you see how many records each file adds, which are already here, and which rows have problems and why. Problem rows can be downloaded, fixed and imported again.
+- **Dates like 03/04/2024** can be read two ways. The page says how it is reading them and lets you switch.
+- **Charts are matched by MRN,** or by name with date of birth. A row that matches nobody, or more than one person, is left out rather than guessed.
+- **Staff get new temporary passwords,** which you download once. Old passwords are never imported.
+- **Importing a file twice** doesn't add its records twice, and any import can be undone.
+
+Files are read in the browser and never uploaded. Excel workbooks need saving as CSV first, one sheet per file.
 
 ## What's in it
 
@@ -75,8 +89,8 @@ Press `/` on the Dispatch page.
 
 ## Code
 
-Plain HTML, CSS and JavaScript with no build step. `js/core.js` holds encryption, accounts, storage and the audit log; `js/clinical.js` the scoring, lab ranges and drug rules; `js/map.js` the map; `js/seed.js` the practice data; `js/views/` the pages. `vendor/` holds noble-ciphers, fflate and Leaflet (licences in `vendor/LICENSES.txt`).
+Plain HTML, CSS and JavaScript with no build step. `js/core.js` holds encryption, accounts, storage and the audit log; `js/clinical.js` the scoring, lab ranges and drug rules; `js/map.js` the map; `js/import.js` the CSV import; `js/seed.js` the practice data; `js/views/` the pages. `vendor/` holds noble-ciphers, fflate and Leaflet (licences in `vendor/LICENSES.txt`).
 
-With Playwright installed, run the browser tests with `PART=1 node tests/smoke.js` and `PART=2 node tests/smoke.js`.
+With Playwright installed, run the browser tests with `PART=1 node tests/smoke.js`, and the same with `PART=2` and `PART=3`.
 
 The typeface is Atkinson Hyperlegible, made by the Braille Institute so that look-alike characters such as 0/O and 1/l/I stay distinct (SIL Open Font License, `fonts/OFL.txt`).
