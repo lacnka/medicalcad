@@ -7,17 +7,16 @@
   const STEPS = [['received', 'Call received'], ['dispatched', 'Dispatched'], ['enroute', 'En route'], ['onscene', 'On scene'], ['transport', 'Transporting'], ['athospital', 'At hospital'], ['toc', 'Handover'], ['closed', 'Closed']];
   const inc = (id) => MC.S.incidents.find((i) => i.id === id), unit = (id) => MC.S.units.find((u) => u.id === id);
   const open = () => MC.S.incidents.filter((i) => i.status === 'open').sort((a, b) => a.pri - b.pri || a.times.received - b.times.received);
-  const eta = (a, b, air) => Math.max(1, Math.round(air ? 2 + Math.hypot(a.x - b.x, a.y - b.y) * 0.08 : 1 + (Math.abs(a.x - b.x) + Math.abs(a.y - b.y)) * 0.2));
-  const pos = (u) => {
-    if (!u.eta) return u.to;
-    const k = Math.min(1, (now() - u.since) / (u.eta * MIN)), dx = u.to.x - u.from.x, dy = u.to.y - u.from.y;
-    if (u.type === 'Helicopter') return { x: u.from.x + dx * k, y: u.from.y + dy * k };
-    const L = Math.abs(dx) + Math.abs(dy), go = L * k, gx = Math.min(go, Math.abs(dx)); // along the street grid: across, then up or down
-    return { x: u.from.x + Math.sign(dx) * gx, y: u.from.y + Math.sign(dy) * (go - gx) };
+  /* Positions are {lat, lng}. A missing position means "at the hospital"; it is null until that is set. */
+  const home = (p) => p || MC.S.settings.hospital || null, placed = (i) => (i && i.lat !== undefined && i.lat !== null ? { lat: i.lat, lng: i.lng } : null);
+  const km = (a, b) => { const r = Math.PI / 180, x = Math.sin((b.lat - a.lat) * r / 2) ** 2 + Math.cos(a.lat * r) * Math.cos(b.lat * r) * Math.sin((b.lng - a.lng) * r / 2) ** 2; return 12742 * Math.asin(Math.sqrt(x)); };
+  /* Estimate only: straight line plus 30% for roads at 45 km/h, or direct at 200 km/h by air. */
+  const eta = (a, b, air) => (a && b ? Math.max(1, Math.round(air ? 3 + km(a, b) / 200 * 60 : 1 + km(a, b) * 1.3 / 45 * 60)) : 0);
+  const pos = (u) => { const a = home(u.from), b = home(u.to); if (!a || !b || !u.eta) return b; const k = Math.min(1, (now() - u.since) / (u.eta * MIN)); return { lat: a.lat + (b.lat - a.lat) * k, lng: a.lng + (b.lng - a.lng) * k }; };
+  const rank = (i) => {
+    const at = placed(i), cost = ({ u, m }) => (m || 0) + (i.pri <= 2 && u.type === 'BLS' ? 6 : 0) + (u.type === 'Helicopter' ? (i.pri === 1 ? 8 : 60) : 0);
+    return MC.S.units.filter((u) => u.status === 'available' && u.type !== 'Supervisor').map((u) => ({ u, m: eta(pos(u), at, u.type === 'Helicopter') })).sort((a, b) => cost(a) - cost(b));
   };
-  const sq = (x, y) => 'ABCDEFGHIJKL'[Math.min(11, Math.max(0, Math.floor(x / 10)))] + (Math.min(5, Math.max(0, Math.floor(y / 12))) + 1);
-  const unsq = (t) => { const m = /^([A-L])([1-6])$/i.exec(t.trim()); return m && { x: 'ABCDEFGHIJKL'.indexOf(m[1].toUpperCase()) * 10 + 5, y: (Number(m[2]) - 1) * 12 + 6 }; };
-  const rank = (i) => MC.S.units.filter((u) => u.status === 'available' && u.type !== 'Supervisor').map((u) => ({ u, m: eta(pos(u), i, u.type === 'Helicopter') })).sort((a, b) => (a.m + (i.pri <= 2 && a.u.type === 'BLS' ? 6 : 0) + (a.u.type === 'Helicopter' ? (i.pri === 1 ? 8 : 60) : 0)) - (b.m + (i.pri <= 2 && b.u.type === 'BLS' ? 6 : 0) + (b.u.type === 'Helicopter' ? (i.pri === 1 ? 8 : 60) : 0)));
   const say = (i, text, by) => i.log.push({ at: now(), by: by || (MC.user() || {}).id || '', text });
 
   /* State changes (called inside commit) */
@@ -32,9 +31,9 @@
     if (u.status === st) return;
     if (!i && !['available', 'oos'].includes(st)) throw new Error(`${uid} has no incident`);
     if (i && st === 'oos') throw new Error(`clear ${uid} from #${i.n} first`);
-    const to = { enroute: i, onscene: i, transport: H, athospital: H, available: u.post }[st] || p;
+    const scene = placed(i) || p, to = { enroute: scene, onscene: scene, transport: H || p, athospital: H || p, available: home(u.post) }[st] || p;
     const moving = ['enroute', 'transport', 'available'].includes(st), from = moving || st === 'oos' ? p : to;
-    Object.assign(u, { status: st, since: t, from: { x: from.x, y: from.y }, to: { x: to.x, y: to.y }, eta: moving && (from.x !== to.x || from.y !== to.y) ? eta(from, to, u.type === 'Helicopter') : 0 });
+    Object.assign(u, { status: st, since: t, from, to, eta: moving && from && to && km(from, to) > 0.05 ? eta(from, to, u.type === 'Helicopter') : 0 });
     if (!i) return;
     if (st !== 'available') { i.times[st] = i.times[st] || t; say(i, `${uid} ${LABEL[st].toLowerCase()}.`); return; }
     u.inc = null; i.units = i.units.filter((x) => x !== uid); i.hist.push(uid); say(i, `${uid} clear.`);
@@ -42,31 +41,33 @@
       if (i.times.onscene) { if (i.times.athospital) i.times.toc = i.times.toc || t; i.times.closed = t; i.status = 'closed'; } else { delete i.times.dispatched; delete i.times.enroute; }
     }
   };
-  const create = (s, f) => { const n = ++s.seq.inc, i = { id: 'i' + n, n, type: f.type, pri: f.pri, x: f.x, y: f.y, where: f.where, caller: f.caller || '', patient: f.patient || '', status: 'open', times: { received: now() }, units: [], hist: [], log: [] }; say(i, f.text || 'Call received.'); s.incidents.push(i); return i; };
-  MC.cad = { assign, setStatus, create, open, eta, pos, rank, NEXT, LABEL, sq };
+  const create = (s, f) => { const n = ++s.seq.inc, i = { id: 'i' + n, n, type: f.type, pri: f.pri, lat: f.lat ?? null, lng: f.lng ?? null, where: f.where, caller: f.caller || '', patient: f.patient || '', status: 'open', times: { received: now() }, units: [], hist: [], log: [] }; say(i, f.text || 'Call received.'); s.incidents.push(i); return i; };
+  MC.cad = { assign, setStatus, create, open, eta, pos, rank, NEXT, LABEL, km };
+  const mine = (uid) => { const u = unit(uid), me = MC.user(); return !!u && !!me && MC.can('crew') && u.crew === me.id; };
+  const may = (uid) => mine(uid) || need('dispatch');
 
   A['new-incident'] = (d) => {
     if (!need('dispatch')) return;
-    const x = d.x ? Number(d.x) : null;
-    dialog({ title: 'New call', submit: 'Open incident', wide: true, body: h`<div class="grid2">${field('Problem', 'type', { options: MC.CALLS.map(([n]) => n), autofocus: true })}${field('Priority', 'pri', { options: [[1, 'P1: life-threatening'], [2, 'P2: emergency'], [3, 'P3: urgent'], [4, 'P4: planned or low']], value: MC.CALLS[0][1] })}
-      ${field('Address', 'where', { required: true, ph: 'Alder Street 44' })}${field('Map square', 'sq', { required: true, value: x === null ? '' : sq(x, Number(d.y)), ph: 'D3', maxlength: 2, hint: 'A1 to L6. Clicking the map fills this in.' })}
-      ${field('Patient', 'patient', { ph: '68 F, conscious' })}${field('Caller and phone', 'caller', {})}</div>${field('What’s happening', 'text', { rows: 3 })}`,
-      onOpen: (el) => MC.$('[name=type]', el).addEventListener('change', (e) => { MC.$('[name=pri]', el).value = MC.CALLS.find((c) => c[0] === e.target.value)[1]; }),
-      onSubmit: (f, { fail }) => {
-        const p = unsq(f.sq); if (!p) return fail('Map square must be a letter A to L and a number 1 to 6, such as D3.');
-        const at = x !== null && sq(x, Number(d.y)) === f.sq.toUpperCase() ? { x, y: Number(d.y) } : p;
-        const i = commit('Incident opened', (r) => '#' + r.n, `P${f.pri} ${f.type}, ${f.where}`, (s) => create(s, { ...f, ...at, pri: Number(f.pri) })); if (i) { MC.tab.inc = i.id; MC.render(); }
-      } });
+    let loc; const at = d.lat ? { lat: Number(d.lat), lng: Number(d.lng) } : null;
+    dialog({ title: 'New call', submit: 'Open incident', wide: true, body: h`<div class="callgrid"><div class="stack">${field('Problem', 'type', { options: MC.CALLS.map(([n]) => n), autofocus: true })}${field('Priority', 'pri', { options: [[1, 'P1: life-threatening'], [2, 'P2: emergency'], [3, 'P3: urgent'], [4, 'P4: planned or low']], value: MC.CALLS[0][1] })}
+      ${field('Address', 'where', { required: true, ph: 'Street, number, floor' })}${field('Patient', 'patient', { ph: '68 F, conscious' })}${field('Caller and phone', 'caller', {})}${field('What’s happening', 'text', { rows: 3 })}</div>${MC.LOC}</div>`,
+      onOpen: (el) => { MC.$('[name=type]', el).addEventListener('change', (e) => { MC.$('[name=pri]', el).value = MC.CALLS.find((c) => c[0] === e.target.value)[1]; }); const w = MC.$('[name=where]', el); loc = MC.locator(el, { at, query: () => w.value, onPick: (n) => { w.value = n; } }); },
+      onSubmit: (f) => { const i = commit('Incident opened', (r) => '#' + r.n, `P${f.pri} ${f.type}, ${f.where}`, (s) => create(s, { ...f, ...(loc.get() || {}), pri: Number(f.pri) })); if (!i) return false; MC.tab.inc = i.id; MC.render(); MC.mapGo(i); } });
   };
-  A['pick-inc'] = ({ id }) => { MC.tab.inc = id; MC.render(); };
+  A['map-click'] = (p) => {
+    const id = MC.tab.placing; if (!id) { if (MC.can('dispatch')) A['new-incident'](p); return; }
+    MC.tab.placing = null; commit('Incident placed on map', '#' + inc(id).n, `${p.lat.toFixed(5)}, ${p.lng.toFixed(5)}`, () => { Object.assign(inc(id), p); });
+  };
+  A['inc-place'] = ({ id }) => { if (need('dispatch')) MC.placeDialog(`Location of #${inc(id).n}`, placed(inc(id)), inc(id).where, (p) => { commit('Incident placed on map', '#' + inc(id).n, `${p.lat.toFixed(5)}, ${p.lng.toFixed(5)}`, () => { Object.assign(inc(id), p); MC.S.units.filter((u) => u.inc === id && u.status === 'onscene').forEach((u) => { u.from = u.to = p; }); }); MC.mapGo(p); }); };
+  A['pick-inc'] = ({ id }) => { MC.tab.inc = id; MC.render(); MC.mapGo(placed(inc(id))); };
   A.assign = ({ unit: u, id }) => { if (need('dispatch')) commit('Unit dispatched', u, '#' + inc(id).n, (s) => assign(s, u, id)); };
-  A['unit-next'] = ({ unit: u, to }) => { if (need('dispatch')) commit('Unit status', u, LABEL[to], (s) => setStatus(s, u, to)); };
+  A['unit-next'] = ({ unit: u, to }) => { if (may(u)) commit('Unit status', u, LABEL[to], (s) => setStatus(s, u, to)); };
   A['unit-menu'] = ({ unit: id }) => {
     if (!need('dispatch')) return;
     const u = unit(id), opts = u.inc ? ['enroute', 'onscene', 'transport', 'athospital', 'available'] : ['available', 'oos'];
     dialog({ title: `${id}: ${LABEL[u.status]}`, submit: 'Set status', body: field('Status', 'st', { options: opts.map((o) => [o, o === 'available' && u.inc ? 'Clear, available' : LABEL[o]]), value: NEXT[u.status] || u.status }), onSubmit: (f) => A['unit-next']({ unit: id, to: f.st }) });
   };
-  A['inc-note'] = ({ id }) => { if (need('dispatch')) dialog({ title: `Add to #${inc(id).n}`, submit: 'Add', body: field('Update', 'text', { rows: 3, required: true }), onSubmit: (f) => { commit('Incident note', '#' + inc(id).n, f.text, () => say(inc(id), f.text)); } }); };
+  A['inc-note'] = ({ id }) => { if (inc(id).units.some(mine) || need('dispatch')) dialog({ title: `Add to #${inc(id).n}`, submit: 'Add', body: field('Update', 'text', { rows: 3, required: true }), onSubmit: (f) => { commit('Incident note', '#' + inc(id).n, f.text, () => say(inc(id), f.text)); } }); };
   A['inc-pri'] = ({ id }) => { if (need('dispatch')) dialog({ title: `Priority of #${inc(id).n}`, body: field('Priority', 'p', { options: [1, 2, 3, 4].map((n) => [n, 'P' + n]), value: inc(id).pri }), onSubmit: (f) => { commit('Priority changed', '#' + inc(id).n, `P${inc(id).pri} → P${f.p}`, () => { inc(id).pri = Number(f.p); say(inc(id), `Priority set to P${f.p}.`); }); } }); };
   A['inc-close'] = ({ id }) => {
     if (!need('dispatch')) return; const i = inc(id);
@@ -75,7 +76,7 @@
   };
 
   /* ---------- typed commands ---------- */
-  const HELP = 'A M2 1004 assign · EN M2 en route · OS on scene · TR transport · AH at hospital · AV clear · OOS out of service · N D3 Chest pain / Alder St 4 new call · C 1004 text add note · X 1004 close · S 1004 select';
+  const HELP = 'A M2 1004 assign · EN M2 en route · OS on scene · TR transport · AH at hospital · AV clear · OOS out of service · N Chest pain / 4 Alder St new call · C 1004 text add note · X 1004 close · S 1004 select';
   const hist = []; let hi = 0;
   const run = (line) => {
     const [c0, ...rest] = line.trim().split(/\s+/), c = (c0 || '').toUpperCase(), bad = (m) => { MC.toast(m, 'bad'); return false; };
@@ -89,10 +90,9 @@
       return true;
     }
     if (c === 'N') {
-      const p = unsq(rest[0] || ''), [type, where] = rest.slice(1).join(' ').split('/').map((x) => x.trim());
-      if (!p || !type) return bad('Use: N square problem / address. Example: N D3 Chest pain / Alder Street 4');
+      const [type, where] = rest.join(' ').split('/').map((x) => x.trim()); if (!type || !where) return bad('Use: N problem / address. Example: N Chest pain / 4 Alder Street');
       const k = MC.CALLS.find(([n]) => n.toLowerCase().startsWith(type.toLowerCase())) || [type, 3];
-      const i = commit('Incident opened', (r) => '#' + r.n, `P${k[1]} ${k[0]}, ${where || 'square ' + rest[0]}`, (s) => create(s, { type: k[0], pri: k[1], ...p, where: where || 'Square ' + rest[0].toUpperCase() })); if (i) MC.tab.inc = i.id; MC.render(); return true;
+      const i = commit('Incident opened', (r) => '#' + r.n, `P${k[1]} ${k[0]}, ${where}`, (s) => create(s, { type: k[0], pri: k[1], where })); if (i) MC.tab.inc = i.id; MC.render(); return true;
     }
     if (['C', 'X', 'S'].includes(c)) {
       const i = findInc(rest[0]); if (!i) return bad('No open incident with that number.');
@@ -104,38 +104,25 @@
   MC.cmdSubmit = (inp) => { const v = inp.value; if (!v.trim()) return; if (run(v)) { hist.push(v); hi = hist.length; const el = MC.$('#cmd'); if (el) el.value = ''; } };
   MC.cmdKey = (e) => { if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return; hi = Math.max(0, Math.min(hist.length, hi + (e.key === 'ArrowUp' ? -1 : 1))); e.target.value = hist[hi] || ''; e.preventDefault(); };
 
-  /* ---------- map ---------- */
-  const map = (sel) => {
-    const H = MC.S.settings.hospital;
-    return h`<svg class="map" id="map" viewBox="0 0 120 72" role="img" aria-label="Schematic map of units and open incidents">
-      <rect class="land" width="120" height="72"/><path class="park" d="M42 26h16v10H42zM96 48h14v12H96z"/><path class="water" d="M0 66C20 58 30 64 46 56S70 48 84 50 108 34 120 30"/>
-      ${Array.from({ length: 11 }, (_, i) => h`<line class="st ${i % 3 === 1 ? 'main' : ''}" x1="${(i + 1) * 10}" x2="${(i + 1) * 10}" y1="0" y2="72"/>`)}${Array.from({ length: 5 }, (_, i) => h`<line class="st ${i % 2 ? 'main' : ''}" y1="${(i + 1) * 12}" y2="${(i + 1) * 12}" x1="0" x2="120"/>`)}
-      ${Array.from({ length: 12 }, (_, i) => h`<text class="gl" x="${i * 10 + 5}" y="2.600">${'ABCDEFGHIJKL'[i]}</text>`)}${Array.from({ length: 6 }, (_, i) => h`<text class="gl" x="1.500" y="${i * 12 + 7}">${i + 1}</text>`)}
-      <g class="hosp" transform="translate(${H.x} ${H.y})"><rect x="-2.600" y="-2.600" width="5.200" height="5.200" rx=".8"/><path d="M0-1.600V1.600M-1.600 0H1.600"/></g>
-      ${open().map((i) => h`<g class="mi p${i.pri} ${i.id === sel ? 'on' : ''}" transform="translate(${i.x} ${i.y})" data-act="pick-inc" data-id="${i.id}" data-tip="#${i.n} P${i.pri} ${i.type}">${!i.units.length && h`<circle class="ping" r="3"/>`}<path d="M0-2.700L2.700 0 0 2.700-2.700 0z"/><text y=".75">${i.pri}</text></g>`)}
-      ${MC.S.units.map((u, n) => { const p = pos(u), under = MC.S.units.slice(0, n).filter((o) => { const q = pos(o); return Math.abs(q.x - p.x) < 5 && Math.abs(q.y - p.y) < 1.5; }).length; return h`<g class="mu ${u.status}" data-unit="${u.id}" transform="translate(${p.x.toFixed(2)} ${p.y.toFixed(2)})" data-tip="${u.id} ${LABEL[u.status]}"><circle r="1.500"/><text x="2.100" y="${0.8 + under * 2.3}">${u.id}</text></g>`; })}</svg>`;
-  };
-  MC.tickMap = () => document.querySelectorAll('.mu').forEach((g) => { const u = unit(g.dataset.unit); if (u) { const p = pos(u); g.setAttribute('transform', `translate(${p.x.toFixed(2)} ${p.y.toFixed(2)})`); } });
-  MC.mapClick = (e) => { const s = e.target.closest('#map'); if (!s || e.target.closest('.mi')) return; const m = s.getScreenCTM(), x = (e.clientX - m.e) / m.a, y = (e.clientY - m.f) / m.d; if (x >= 0 && y >= 0 && x <= 120 && y <= 72) A['new-incident']({ x, y }); };
   const arr = (u) => u.eta && ['enroute', 'transport'].includes(u.status) ? h`<span class="muted small">ETA ${Math.max(0, Math.ceil(u.eta - (now() - u.since) / MIN))}m</span>` : '';
 
   const detail = (i) => {
     if (!i) return h`<section class="card">${ui.empty('Nothing selected', 'Pick an incident from the queue or the map.')}</section>`;
-    return h`<section class="card incd"><h2>${ui.pri(i.pri)} #${i.n} ${i.type}</h2><p>${i.where} <span class="muted">square ${sq(i.x, i.y)}</span>${i.patient && h`<br>${i.patient}`}${i.caller && h`<br><span class="muted">Caller: ${i.caller}</span>`}</p>
+    return h`<section class="card incd"><h2>${ui.pri(i.pri)} #${i.n} ${i.type}</h2><p>${i.where}${i.patient && h`<br>${i.patient}`}${i.caller && h`<br><span class="muted">Caller: ${i.caller}</span>`}</p>
       <ol class="steps">${STEPS.map(([k, l]) => h`<li class="${i.times[k] ? 'done' : ''}"><b>${i.times[k] ? MC.time(i.times[k]) : '–'}</b>${l}</li>`)}</ol>
-      ${i.status === 'open' && h`<h3>${i.units.length ? 'Add a unit' : 'Closest units'}</h3><div class="recs">${rank(i).slice(0, 3).map(({ u, m }, k) => ui.btn('assign', h`${u.id} <small>${u.type}, ${m} min</small>`, { unit: u.id, id: i.id }, k || i.units.length ? '' : 'primary'))}${!rank(i).length && h`<p class="crit">No unit is available.</p>`}</div>`}
+      ${i.status === 'open' && h`${!placed(i) && h`<p class="callout">Not on the map yet, so travel times can’t be worked out. ${ui.btn('inc-place', 'Set location', { id: i.id }, 'sm')}</p>`}<h3>${i.units.length ? 'Add a unit' : 'Closest units'}</h3><div class="recs">${rank(i).slice(0, 3).map(({ u, m }, k) => ui.btn('assign', h`${u.id} <small>${u.type}${m ? `, about ${m} min` : ''}</small>`, { unit: u.id, id: i.id }, k || i.units.length ? '' : 'primary'))}${!rank(i).length && h`<p class="crit">${MC.S.units.length ? 'No unit is available.' : 'No ambulances are set up. An administrator adds them in Settings.'}</p>`}</div>`}
       <h3>Log</h3><ul class="ilog">${[...i.log].reverse().map((l) => h`<li><time class="mono">${MC.time(l.at)}</time><span>${l.text}</span></li>`)}</ul>
-      ${i.status === 'open' && h`<div class="actions">${ui.btn('inc-note', 'Add update', { id: i.id }, 'sm')}${ui.btn('inc-pri', 'Change priority', { id: i.id }, 'sm')}${!i.units.length && ui.btn('inc-close', 'Close incident', { id: i.id }, 'sm ghost')}</div>`}</section>`;
+      ${i.status === 'open' && h`<div class="actions">${ui.btn('inc-note', 'Add update', { id: i.id }, 'sm')}${ui.btn('inc-pri', 'Change priority', { id: i.id }, 'sm')}${placed(i) && ui.btn('inc-place', 'Move on map', { id: i.id }, 'sm')}${!i.units.length && ui.btn('inc-close', 'Close incident', { id: i.id }, 'sm ghost')}</div>`}</section>`;
   };
 
   MC.views.dispatch = () => {
     const list = open(), show = MC.tab.incs || 'open', closed = MC.S.incidents.filter((i) => i.status === 'closed').sort((a, b) => b.times.closed - a.times.closed).slice(0, 30), rows = show === 'open' ? list : closed;
-    const sel = inc(MC.tab.inc) || list.find((i) => !i.units.length) || list[0], order = ['dispatched', 'enroute', 'onscene', 'transport', 'athospital', 'available', 'oos'];
-    return h`${ui.head('Dispatch', `${list.filter((i) => !i.units.length).length} waiting for a unit, ${MC.S.units.filter((u) => u.status === 'available').length} units available`, h`<label class="switch"><input type="checkbox" data-change="sim"${raw(MC.sim ? ' checked' : '')}><span>Simulate activity</span></label>${ui.btn('new-incident', 'New call', {}, 'primary')}`)}
-      <div class="cad"><section class="card flush q"><div class="ch">${ui.seg('incs', show, [['open', `Open ${list.length}`], ['closed', 'Closed']])}</div><ul class="queue">${rows.map((i) => h`<li><button type="button" data-act="pick-inc" data-id="${i.id}" class="p${i.pri} ${sel && sel.id === i.id ? 'on' : ''}">${ui.pri(i.pri)}<span class="qi"><b>${i.type}</b><small>${i.where}</small><small class="${i.units.length || i.status === 'closed' ? 'muted' : 'crit'}">#${i.n} ${i.units.join(', ') || (i.status === 'closed' ? i.hist.join(', ') : 'No unit assigned')}</small></span>${i.status === 'open' ? ui.since(i.times.received, 'mono', i.units.length ? 0 : 2, i.units.length ? 0 : 5) : h`<span class="mono small">${MC.time(i.times.closed)}</span>`}</button></li>`)}${!rows.length && h`<li>${ui.empty('No incidents', 'New calls appear here.')}</li>`}</ul></section>
-      <div class="mid"><section class="card flush mapcard">${map(sel && sel.id)}</section>
-        <form class="cmd" data-form="cmd"><label for="cmd">Command</label><input id="cmd" data-keep autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="A M2 1021   (? for help)"><button class="btn sm">Run</button></form>${detail(sel)}</div>
-      <section class="card flush u"><div class="ch"><h2>Units</h2></div><ul class="units">${[...MC.S.units].sort((a, b) => order.indexOf(a.status) - order.indexOf(b.status)).map((u) => { const i = u.inc && inc(u.inc), n = NEXT[u.status]; return h`<li class="${u.status}"><div class="uh"><button type="button" class="linkish" data-act="unit-menu" data-unit="${u.id}"><b>${u.id}</b></button> <small>${u.type}</small>${ui.since(u.since, 'mono')}</div><div class="us"><span class="st-dot"></span>${u.status === 'available' && u.eta && now() - u.since < u.eta * MIN ? 'Available, returning' : LABEL[u.status]} ${i && h`<a href="#/dispatch" data-act="pick-inc" data-id="${i.id}">#${i.n}</a>`} ${arr(u)}${n && ui.btn('unit-next', n === 'available' ? 'Clear unit' : 'Mark ' + LABEL[n].toLowerCase(), { unit: u.id, to: n }, 'sm')}</div></li>`; })}</ul></section></div>`;
+    const H = MC.S.settings.hospital, sel = inc(MC.tab.inc) || list.find((i) => !i.units.length) || list[0], order = ['dispatched', 'enroute', 'onscene', 'transport', 'athospital', 'available', 'oos']; MC.tab.sel = sel && sel.id;
+    return h`${ui.head('Dispatch', `${list.filter((i) => !i.units.length).length} waiting for a unit, ${MC.S.units.filter((u) => u.status === 'available').length} units available`, h`${MC.S.demo && h`<label class="switch"><input type="checkbox" data-change="sim"${raw(MC.sim ? ' checked' : '')}><span>Simulate activity</span></label>`}${ui.btn('new-incident', 'New call', {}, 'primary')}`)}
+      ${!H && h`<p class="callout">The hospital’s location isn’t set, so the map can’t centre on it. ${MC.can('settings') ? ui.btn('hospital-place', 'Set location', {}, 'sm') : 'Ask an administrator to set it.'}</p>`}<div class="cad"><section class="card flush q"><div class="ch">${ui.seg('incs', show, [['open', `Open ${list.length}`], ['closed', 'Closed']])}</div><ul class="queue">${rows.map((i) => h`<li><button type="button" data-act="pick-inc" data-id="${i.id}" class="p${i.pri} ${sel && sel.id === i.id ? 'on' : ''}">${ui.pri(i.pri)}<span class="qi"><b>${i.type}</b><small>${i.where}</small><small class="${i.units.length || i.status === 'closed' ? 'muted' : 'crit'}">#${i.n} ${i.units.join(', ') || (i.status === 'closed' ? i.hist.join(', ') : 'No unit assigned')}</small></span>${i.status === 'open' ? ui.since(i.times.received, 'mono', i.units.length ? 0 : 2, i.units.length ? 0 : 5) : h`<span class="mono small">${MC.time(i.times.closed)}</span>`}</button></li>`)}${!rows.length && h`<li>${ui.empty('No incidents', 'New calls appear here.')}</li>`}</ul></section>
+      <div class="mid"><section class="card flush mapcard"><div id="map" class="mapslot"></div>${ui.btn('map-fit', 'Show everything', {}, 'sm fit')}</section>
+        <form class="cmd" data-form="cmd"><label for="cmd">Command</label><input id="cmd" data-keep autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="${MC.S.units.length ? `A ${MC.S.units[0].id} ${list.length ? list[0].n : 1001}   (? for help)` : '? for help'}"><button class="btn sm">Run</button></form>${detail(sel)}</div>
+      <section class="card flush u"><div class="ch"><h2>Units</h2></div><ul class="units">${[...MC.S.units].sort((a, b) => order.indexOf(a.status) - order.indexOf(b.status)).map((u) => { const i = u.inc && inc(u.inc), n = NEXT[u.status]; return h`<li class="${u.status}"><div class="uh"><button type="button" class="linkish" data-act="unit-menu" data-unit="${u.id}"><b>${u.id}</b></button> <small>${u.type}</small>${ui.since(u.since, 'mono')}</div><div class="us"><span class="st-dot"></span>${u.status === 'available' && u.eta && now() - u.since < u.eta * MIN ? 'Available, returning' : LABEL[u.status]} ${i && h`<a href="#/dispatch" data-act="pick-inc" data-id="${i.id}">#${i.n}</a>`} ${arr(u)}${n && ui.btn('unit-next', n === 'available' ? 'Clear unit' : 'Mark ' + LABEL[n].toLowerCase(), { unit: u.id, to: n }, 'sm')}</div></li>`; })}${!MC.S.units.length && h`<li>${ui.empty('No ambulances yet', MC.can('settings') ? 'Add your first unit to start dispatching.' : 'An administrator adds them in Settings.', MC.can('settings') && ui.btn('add-unit', 'Add an ambulance', {}, 'sm primary'))}</li>`}</ul></section></div>`;
   };
 
   /* Optional simulation for demos and training: one step every few seconds, in this tab only. */
@@ -144,7 +131,20 @@
     const wait = open().find((i) => !i.units.length && now() - i.times.received > 15000);
     if (wait && r < 0.5 && rank(wait)[0]) { const u = rank(wait)[0].u.id; commit('Unit dispatched', u, '#' + wait.n, (s) => assign(s, u, wait.id), { as }); } else if (busy.length && r < 0.85) { const u = busy[Math.floor(Math.random() * busy.length)], to = NEXT[u.status]; commit('Unit status', u.id, LABEL[to], (s) => setStatus(s, u.id, to), { as }); } else if (open().length < 7) {
       const c = MC.CALLS[Math.floor(Math.random() * MC.CALLS.length)], where = ['Alder Street', 'Quayside', 'Mill Lane', 'Station Road', 'Foundry Way'][Math.floor(Math.random() * 5)] + ' ' + Math.ceil(Math.random() * 180);
-      commit('Incident opened', (i) => '#' + i.n, `P${c[1]} ${c[0]}, ${where}`, (s) => create(s, { type: c[0], pri: c[1], x: 6 + Math.random() * 108, y: 6 + Math.random() * 60, where }), { as });
+      commit('Incident opened', (i) => '#' + i.n, `P${c[1]} ${c[0]}, ${where}`, (s) => Object.assign(create(s, { type: c[0], pri: c[1], ...(MC.S.settings.hospital ? { lat: MC.S.settings.hospital.lat + (Math.random() - 0.5) * 0.09, lng: MC.S.settings.hospital.lng + (Math.random() - 0.5) * 0.14 } : {}), where }), { demo: true }), { as });
     }
+  };
+
+  /* ---------- the crew's own screen ---------- */
+  A['crew-on'] = ({ unit: id }) => { if (!MC.can('crew')) return need('crew'); const me = MC.user().id; commit('Crew signed on', id, '', () => { const u = unit(id); if (u.crew && u.crew !== me && MC.S.users.some((x) => x.id === u.crew && x.active)) throw new Error(`${id} already has a crew`); MC.S.units.forEach((x) => { if (x.crew === me) x.crew = null; }); u.crew = me; if (u.status === 'oos') setStatus(MC.S, id, 'available'); }); };
+  A['crew-off'] = ({ unit: id }) => { if (unit(id).inc) return MC.toast('Clear the call before signing off.', 'bad'); commit('Crew signed off', id, '', (s) => { unit(id).crew = null; setStatus(s, id, 'oos'); }); };
+  MC.views.unit = () => {
+    const me = MC.user(), u = MC.S.units.find((x) => x.crew === me.id);
+    if (!u) return h`${ui.head('Sign on to a unit', 'Pick the ambulance you’re working on this shift.')}${MC.S.units.length ? h`<div class="pickunits">${MC.S.units.map((x) => { const by = x.crew && U(x.crew); return h`<button type="button" data-act="crew-on" data-unit="${x.id}"${raw(by ? ' disabled' : '')}><b>${x.id}</b><small>${x.type}. ${by ? 'Crew: ' + by : LABEL[x.status]}</small></button>`; })}</div>` : ui.empty('No ambulances yet', 'An administrator adds them in Settings.')}`;
+    const i = u.inc && inc(u.inc), n = NEXT[u.status], at = placed(i), dest = ['transport', 'athospital'].includes(u.status) ? MC.S.settings.hospital : at;
+    return h`${ui.head(u.id, h`${u.type}. ${LABEL[u.status]} for ${ui.since(u.since)}`, !i && ui.btn('crew-off', 'Sign off unit', { unit: u.id }))}
+      ${i ? h`<div class="crew"><section class="card"><h2>${ui.pri(i.pri)} #${i.n} ${i.type}</h2><p class="addr">${i.where}</p>${i.patient && h`<p>${i.patient}</p>`}${i.caller && h`<p class="muted">Caller: ${i.caller}</p>`}<div class="actions">${dest && h`<a class="btn" target="_blank" rel="noreferrer" href="https://www.google.com/maps/dir/?api=1&destination=${dest.lat},${dest.lng}">Directions</a>`}${ui.btn('inc-note', 'Add update', { id: i.id })}</div></section>
+        ${ui.btn('unit-next', n === 'available' ? 'Clear, available' : 'Mark ' + LABEL[n].toLowerCase(), { unit: u.id, to: n }, 'primary huge')}${u.status === 'onscene' && ui.btn('unit-next', 'Clear without transport', { unit: u.id, to: 'available' }, 'huge')}
+        <section class="card"><h2>Updates</h2><ul class="ilog">${[...i.log].reverse().map((l) => h`<li><time class="mono">${MC.time(l.at)}</time><span>${l.text}</span></li>`)}</ul></section></div>` : h`<section class="card">${ui.empty(u.status === 'oos' ? 'Out of service' : 'No call assigned', 'Calls appear here as soon as dispatch assigns one.')}</section>`}`;
   };
 })();

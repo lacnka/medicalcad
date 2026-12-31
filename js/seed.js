@@ -1,4 +1,4 @@
-/* Fictional demonstration data, generated relative to "now". Any likeness to a real person is accidental. */
+/* The empty starting state, and optional practice data for training. Practice patients are fictional. */
 (() => {
   'use strict';
   const { MIN, HOUR, DAY, uid } = MC;
@@ -7,30 +7,30 @@
   /* Map is 120 x 72, squares are 10 x 12 (A1 to L6). */
   const UNITS = [['M1', 'ALS', 22, 18], ['M2', 'ALS', 62, 38], ['M3', 'ALS', 98, 18], ['M4', 'ALS', 86, 58], ['M5', 'ALS', 38, 50], ['B6', 'BLS', 62, 38], ['B7', 'BLS', 14, 58], ['B8', 'BLS', 106, 42], ['S9', 'Supervisor', 50, 30], ['AIR1', 'Helicopter', 66, 34]];
 
-  const blank = () => ({
-    v: 1, demo: false,
-    settings: { facility: 'My hospital', city: 'City', hospital: { x: 62, y: 38 } },
-    users: [{ id: 'u1', name: 'Operations lead', role: 'admin', onDuty: true }],
+  const WARDS = [['ED', 'Emergency'], ['ICU', 'Intensive care'], ['TELE', 'Telemetry'], ['MED', 'Medical ward'], ['SURG', 'Surgical ward']].map(([id, name]) => ({ id, name }));
+  const blank = (facility) => ({
+    v: 2, demo: false,
+    settings: { facility, hospital: null, lock: 15, wards: WARDS.map((w) => ({ ...w })) },
+    users: [],
     patients: [], incidents: [], cases: [], logs: [], codes: [], audit: [],
-    beds: BEDS.flatMap(([pre, , unit, n]) => Array.from({ length: n }, (_, i) => ({ id: `${pre}-${String(i + 1).padStart(2, '0')}`, unit, status: 'ready', pid: null, since: Date.now() }))),
-    units: UNITS.map(([id, type, x, y]) => ({ id, type, post: { x, y }, status: 'available', since: Date.now(), inc: null, from: { x, y }, to: { x, y }, eta: 0 })),
+    beds: [], units: [],
     seq: { mrn: 700100, inc: 1000, log: 0 },
   });
 
-  const seed = (demo) => {
-    const s = blank(), now = Date.now(), ago = (m) => now - m * MIN;
-    if (!demo) { MC.appendAudit(s, { name: 'System', role: 'system' }, 'Workspace created', '', 'Empty workspace'); return s; }
+  const seed = (hospital, seq) => {
+    const s = blank('Practice');
+    s.seq.inc = seq.inc; s.seq.log = seq.log; // carry on the numbering, so practice never reuses a real number
+    const now = Date.now(), ago = (m) => now - m * MIN;
+    s.beds = BEDS.flatMap(([pre, , unit, n]) => Array.from({ length: n }, (_, i) => ({ id: `${pre}-${String(i + 1).padStart(2, '0')}`, unit, status: 'ready', pid: null, since: now })));
+    s.units = UNITS.map(([id, type, x, y]) => ({ id, type, post: { x, y }, status: 'available', since: now, inc: null, from: { x, y }, to: { x, y }, eta: 0 }));
     let r = 20260;
     const rnd = () => ((r = (r * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff);
     const ri = (a, b) => Math.round(a + rnd() * (b - a));
-    s.demo = true;
-    s.settings = { facility: 'Wrenfield General', city: 'Wrenfield', hospital: { x: 62, y: 38 } };
     s.users = [
       ['u1', 'Morgan Ellery', 'admin'], ['u2', 'Dr. Priya Raman', 'physician'], ['u3', 'Dr. Tomás Okafor', 'physician'], ['u4', 'Jo Lindqvist', 'nurse'], ['u5', 'Sam Adeyemi', 'nurse'],
       ['u6', 'Casey Brandt', 'dispatcher'], ['u7', 'Noor Haddad', 'tech'], ['u8', 'Alex Whitlow', 'registrar'],
-    ].map(([id, name, role]) => ({ id, name, role, onDuty: true }));
-    const ev = []; // audit history, sorted before hashing
-    const log = (t, id, a, o, d, p) => ev.push({ t, who: s.users.find((u) => u.id === id), a, o, d, p });
+    ].map(([id, name, role]) => ({ id, name, role: role === 'admin' ? 'nurse' : role, active: false }));
+    const log = () => {}; // practice history is not written into the real audit log
     const bed = (id) => s.beds.find((b) => b.id === id);
 
     const profile = {
@@ -178,7 +178,7 @@
       i.hist = [UNITS[k % 6][0]];
     }
     const go = (uidx, st, m, i, from, to, eta) => { Object.assign(s.units[uidx], { status: st, since: ago(m), inc: i ? i.id : null, from, to, eta }); if (i) i.units.push(s.units[uidx].id); };
-    const H = s.settings.hospital;
+    const H = { x: 62, y: 38 };
     const a = inc('Breathing difficulty', 1, 30, 26, 'Alder Street 44', 34, { dispatched: 33, enroute: 32, onscene: 25, transport: 6 }, { patient: '68 F, known COPD', text: 'Speaking in single words. Home oxygen in use.' });
     go(0, 'transport', 6, a, { x: 30, y: 26 }, H, 13);
     const b2 = inc('Road collision', 2, 92, 30, 'Ring Road at Foundry Way', 17, { dispatched: 16, enroute: 15, onscene: 8 }, { patient: '2 patients', text: 'Two cars, moderate damage. One person still in the vehicle.' });
@@ -196,10 +196,31 @@
     [['Shift note', 'Low', 'Day team arrived. Two nurses short in ED, float nurse requested.', 210, false], ['Equipment', 'Medium', 'Infusion pump 14 alarms with no fault shown. Tagged and pulled from use.', 150, true], ['Safety event', 'High', 'Near miss: wrong-dose heparin syringe caught at the second check. No harm.', 96, true], ['Controlled drugs', 'Low', 'ICU cabinet count correct at shift change. Two people counted.', 200, false], ['Security', 'Medium', 'Visitor asked to leave the waiting room after shouting. Left calmly.', 64, false], ['Facilities', 'Medium', 'SURG-03 closed: wall oxygen outlet is leaking. Engineering called.', 900, true]].sort((x, y) => y[3] - x[3])
       .forEach(([cat, sev, text, m, follow], i) => { s.logs.push({ id: 'l' + i, n: ++s.seq.log, cat, sev, text, where: '', at: ago(m), by: ['u1', 'u5', 'u4'][i % 3], follow, done: null, addenda: [] }); log(ago(m), ['u1', 'u5', 'u4'][i % 3], 'Logbook entry', '#' + s.seq.log, cat); });
     s.logs.sort((x, y) => x.at - y.at);
-    ev.filter((x) => x.t <= now).sort((x, y) => x.t - y.t).forEach((x) => MC.appendAudit(s, x.who, x.a, x.o, x.d, x.p, x.t));
-    MC.appendAudit(s, { name: 'System', role: 'system' }, 'Demo data loaded', s.settings.facility, 'Every record so far is fictional');
+    // The generator works on a small grid; place that around the real hospital.
+    const geo = (o) => { if (o && o.x !== undefined) { const { x, y } = o; delete o.x; delete o.y; o.lat = hospital.lat - (y - 38) * 0.0016; o.lng = hospital.lng + (x - 62) * 0.0016 / Math.cos(hospital.lat * Math.PI / 180); } };
+    s.incidents.forEach(geo); s.units.forEach((u) => { [u.post, u.from, u.to].forEach(geo); });
     return s;
   };
-  MC.seed = seed;
-  MC.UNIT_NAMES = { ED: 'Emergency', ICU: 'Intensive care', TELE: 'Telemetry', MED: 'Medical ward', SURG: 'Surgical ward' };
+
+  /* Practice records carry demo: true, sit beside the real setup, and can all be removed again. */
+  const addPractice = (s) => {
+    const d = seed(s.settings.hospital, s.seq), mark = (a) => a.map((x) => ({ ...x, demo: true }));
+    ['patients', 'incidents', 'cases', 'logs'].forEach((k) => { s[k] = [...mark(d[k]), ...s[k]]; });
+    s.users.push(...mark(d.users));
+    d.beds.forEach((b) => { if (!s.settings.wards.some((w) => w.id === b.unit)) s.settings.wards.push({ id: b.unit, name: WARDS.find((w) => w.id === b.unit).name, demo: true }); });
+    ['beds', 'units'].forEach((k) => d[k].forEach((x) => { const own = s[k].find((y) => y.id === x.id); if (own) Object.assign(own, { ...x, unit: own.unit, type: own.type, post: own.post }); else s[k].push({ ...x, demo: true }); }));
+    s.seq.inc = Math.max(s.seq.inc, d.seq.inc); s.seq.log = Math.max(s.seq.log, d.seq.log); s.seq.mrn = Math.max(s.seq.mrn, d.seq.mrn); s.demo = true;
+  };
+  const dropPractice = (s) => {
+    const gone = new Set(s.patients.filter((p) => p.demo).map((p) => p.id)), incs = new Set(s.incidents.filter((i) => i.demo).map((i) => i.id)), now = Date.now();
+    // A real patient in a practice bed keeps their record and goes back to waiting for a bed.
+    ['patients', 'incidents', 'cases', 'logs', 'beds', 'units', 'users'].forEach((k) => { s[k] = s[k].filter((x) => !x.demo); });
+    s.codes = s.codes.filter((c) => !gone.has(c.pid)); s.cases = s.cases.filter((c) => !gone.has(c.pid));
+    s.beds.forEach((b) => { if (gone.has(b.pid)) Object.assign(b, { pid: null, status: 'ready', since: now }); });
+    s.units.forEach((u) => { if (incs.has(u.inc)) Object.assign(u, { inc: null, status: 'available', since: now, from: null, to: null, eta: 0 }); });
+    s.incidents.forEach((i) => { i.units = i.units.filter((id) => s.units.some((u) => u.id === id)); });
+    s.settings.wards = s.settings.wards.filter((w) => !w.demo || s.beds.some((b) => b.unit === w.id)); s.demo = false;
+  };
+  Object.assign(MC, { blank, addPractice, dropPractice });
+  Object.defineProperty(MC, 'UNIT_NAMES', { get: () => Object.fromEntries(MC.S.settings.wards.map((w) => [w.id, w.name])) });
 })();

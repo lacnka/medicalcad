@@ -1,10 +1,10 @@
 # MedicalCAD
 
-A hospital command centre that runs entirely in the browser: ambulance dispatch, ED track board, beds, patient charts, orders, medications, surgery, code recorder, handoff, logbook, reports and an audit log.
+A hospital command centre that runs in the browser: ambulance dispatch on a street map, emergency department board, beds, patient charts, orders, medications, surgery, code recorder, handoff, logbook, reports and an audit log.
 
-Plain HTML, CSS and JavaScript. No build step, server, account or external request.
+It starts empty. You create the hospital and its first administrator, then add your own wards, beds, ambulances and staff.
 
-> **Demonstration and training software. Not a medical device.** All patients are fictional. Don't enter real patient information: there is no login security, and anyone who opens the browser can read the data. The clinical rules are simplified and need review by clinicians before any real use.
+> **Not a certified medical device.** Real patient records need a system approved for that where you work. The scoring, dose and allergy rules are simplified and need clinical review.
 
 ## Put it on GitHub Pages
 
@@ -14,17 +14,28 @@ Plain HTML, CSS and JavaScript. No build step, server, account or external reque
 
 The site appears at `https://<your-username>.github.io/medicalcad/` after a minute or two. You can also just open `index.html` on your computer.
 
+## First run
+
+1. Open the site and create the hospital: its name, your name, a username and a password.
+2. **Write down the recovery code.** It is the only way back in if every administrator forgets their password.
+3. Follow the checklist: hospital location, beds, ambulances, staff.
+4. Give each person their username and temporary password. They choose their own at first sign-in.
+
+To train people first, use **Settings → Add practice data**. It adds fictional patients and calls beside your own setup, and removes them again in one step.
+
 ## What's in it
 
 | Area | What it does |
 |---|---|
+| Accounts | Username and password for each person, seven roles, automatic sign-out |
 | Overview | One queue of everything that needs a person, worst first, with the fix one click away |
-| Dispatch | Call queue, moving map, closest-unit suggestions, typed commands, timestamps from call to handover |
+| Dispatch | Call queue, street map with address search, closest-unit suggestions, typed commands, timestamps from call to handover |
+| My unit | The ambulance crew's screen: their call, directions, one large button for the next status |
 | ED board | Triage with ESI suggestion, inbound ambulances, a strip showing where each patient's time went |
 | Beds | Drag patients to beds; cleaning, closures and isolation |
 | Chart | Vitals trends with NEWS2, orders and results, medications, signed notes, timeline |
 | Orders | Order sets, allergy stops, interaction hints, co-signature, department worklists |
-| Medications | Wristband match, second checker for high-alert drugs, early and overdue doses |
+| Medications | Wristband match, a second person's password for high-alert drugs, early and overdue doses |
 | Surgery | Room schedule with sign in, time out and sign out |
 | Code recorder | One-tap events, CPR and epinephrine timers, metronome, record filed to the chart |
 | Handoff | I-PASS with say-back by the receiver |
@@ -37,7 +48,7 @@ Press `/` on the Dispatch page.
 
 | Command | Meaning |
 |---|---|
-| `N D3 Chest pain / Alder Street 4` | New call in map square D3 |
+| `N Chest pain / 4 Alder Street` | New call |
 | `A M2 1021` | Assign unit M2 to incident 1021 |
 | `EN` `OS` `TR` `AH` `AV` `OOS` + unit | En route, on scene, transporting, at hospital, clear, out of service |
 | `C 1021 text` | Add a note |
@@ -45,16 +56,27 @@ Press `/` on the Dispatch page.
 
 `Ctrl K` (or `⌘ K`) finds patients, pages and actions anywhere.
 
+## How accounts protect the data
+
+- Records are compressed and encrypted (XChaCha20-Poly1305) before they reach the browser's localStorage.
+- The key is stored only in locked form, once per account. Each copy opens with that person's password, stretched with PBKDF2 (600,000 rounds). A wrong password can't open anything.
+- Repeated wrong guesses slow the sign-in screen down and appear in the audit log.
+- Backups stay encrypted and open with the accounts they were saved with.
+
 ## Limits
 
-- **Data stays in one browser.** Tabs in that browser stay in sync, but other people and devices don't see it. Sharing between devices needs a server, which GitHub Pages doesn't provide. Move data with **Settings → Download backup**.
-- **Roles guide people; they are not security.** Anyone can switch user.
-- **The audit chain catches casual edits.** Someone able to run code in the browser could rebuild it.
-- **Storage is about 5 MB.** Settings shows the use. Other sites on the same `github.io` address share it.
-- **The allergy and interaction lists cover common classes only.** The app says when something was not checked.
+- **Data stays in one browser on one device.** Tabs stay in sync, but other devices don't see it. Sharing needs a server, which GitHub Pages doesn't provide.
+- **Clearing site data erases everything.** Download backups from Settings; the overview reminds administrators weekly.
+- **Roles shape the screens.** Someone signed in who knows how to use browser developer tools could get around them, because there is no server to refuse. The audit chain likewise reveals ordinary tampering, not a determined insider.
+- **Turning an account off** blocks new sign-ins here. It does not lock backups that person already has.
+- **Map and address search use OpenStreetMap**, so the areas viewed and the addresses searched go to its servers. Nothing else leaves the browser. Travel times are estimates from distance, not routes or traffic.
+- **Storage is about 5 MB** after compression. Settings shows the use. Other sites on the same `github.io` address share it.
+- **Allergy and interaction checks cover common classes only.** The app says when something was not checked.
 
 ## Code
 
-`js/core.js` holds storage and the audit log, `js/clinical.js` the scoring, lab ranges and drug rules, `js/seed.js` the demo data, `js/views/` the pages. With Playwright installed, `node tests/smoke.js` runs the main workflows in a real browser.
+Plain HTML, CSS and JavaScript with no build step. `js/core.js` holds encryption, accounts, storage and the audit log; `js/clinical.js` the scoring, lab ranges and drug rules; `js/map.js` the map; `js/seed.js` the practice data; `js/views/` the pages. `vendor/` holds noble-ciphers, fflate and Leaflet (licences in `vendor/LICENSES.txt`).
+
+With Playwright installed, run the browser tests with `PART=1 node tests/smoke.js` and `PART=2 node tests/smoke.js`.
 
 The typeface is Atkinson Hyperlegible, made by the Braille Institute so that look-alike characters such as 0/O and 1/l/I stay distinct (SIL Open Font License, `fonts/OFL.txt`).

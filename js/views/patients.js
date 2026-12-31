@@ -119,13 +119,13 @@
     if (!need('bed')) return;
     const p = P(id), wantIn = p.enc.dispo === 'Admit' || p.enc.status === 'inpatient';
     const free = MC.S.beds.filter((b) => b.status === 'ready').sort((a, b) => (a.unit === 'ED') === (b.unit === 'ED') ? 0 : (a.unit === 'ED') === wantIn ? 1 : -1);
-    if (!free.length) return MC.toast('No clean bed is free. Mark a bed clean on the Beds page first.', 'bad');
+    if (!free.length) return MC.toast(MC.S.beds.length ? 'No clean bed is free. Mark a bed clean on the Beds page first.' : 'No beds are set up yet. An administrator adds them in Settings.', 'bad');
     dialog({ title: `Bed for ${p.name}`, submit: 'Move patient', body: h`${p.iso && h`<p class="callout">${p.iso} precautions. Choose a suitable room.</p>`}${field('Free, clean beds', 'bed', { options: free.map((b) => [b.id, `${b.id}  (${MC.UNIT_NAMES[b.unit]})`]), value: bed || free[0].id })}`,
       onSubmit: (f) => { commit('Bed assigned', p.name, f.bed, (s) => MC.moveBed(s, id, f.bed), { p: id }); } });
   };
   A.team = ({ id }) => {
     if (!need('bed')) return;
-    const e = P(id).enc, opt = (r) => [['', 'Unassigned'], ...MC.S.users.filter((u) => u.role === r || u.role === 'admin').map((u) => [u.id, u.name])];
+    const e = P(id).enc, opt = (r) => [['', 'Unassigned'], ...MC.S.users.filter((u) => u.active && (u.role === r || u.role === 'admin')).map((u) => [u.id, u.name])];
     dialog({ title: 'Care team', body: h`${field('Physician', 'provider', { options: opt('physician'), value: e.provider || '' })}${field('Nurse', 'nurse', { options: opt('nurse'), value: e.nurse || '' })}`,
       onSubmit: (f) => { commit('Care team changed', P(id).name, `${U(f.provider)}, ${U(f.nurse)}`, () => { P(id).enc.provider = f.provider || null; P(id).enc.nurse = f.nurse || null; }, { p: id }); } });
   };
@@ -175,7 +175,7 @@
   /* ---------- notes: signed notes are never edited, only added to ---------- */
   A.note = ({ id, type }) => {
     if (!need('note')) return;
-    const key = 'medicalcad.draft.' + id, saved = JSON.parse(sessionStorage.getItem(key) || 'null'), t0 = type || (saved && saved.type) || (P(id).enc.status === 'ed' ? 'ED provider note' : 'Progress note');
+    const saved = MC.drafts[id], t0 = type || (saved && saved.type) || (P(id).enc.status === 'ed' ? 'ED provider note' : 'Progress note');
     let signed = false;
     dialog({ title: `Note: ${P(id).name}`, submit: 'Sign note', wide: true,
       body: h`${field('Type', 'type', { options: Object.keys(MC.NOTES), value: t0 })}${field('Note', 'text', { rows: 18, required: true, value: saved && saved.type === t0 ? saved.text : MC.fillNote(P(id), t0), hint: 'Latest vitals and results are filled in once. A draft is kept if you close this.' })}`,
@@ -183,7 +183,7 @@
         let base = MC.fillNote(P(id), t0); const s = MC.$('select', d), ta = MC.$('textarea', d);
         s.addEventListener('change', () => { const fresh = MC.fillNote(P(id), s.value); if (ta.value === base || !ta.value.trim()) ta.value = fresh; else ta.value += '\n\n' + fresh; base = ta.value; });
       },
-      onClose: (f) => { if (signed) sessionStorage.removeItem(key); else sessionStorage.setItem(key, JSON.stringify(f)); },
+      onClose: (f) => { if (signed) delete MC.drafts[id]; else MC.drafts[id] = f; },
       onSubmit: (f) => { const ok = commit('Note signed', P(id).name, f.type, () => { P(id).notes.push({ id: uid(), type: f.type, at: now(), by: MC.user().id, text: f.text.trim(), addenda: [] }); return true; }, { p: id }); if (!ok) return false; signed = true; } });
   };
   A.addendum = ({ id, nid }) => { if (need('note')) dialog({ title: 'Add an addendum', submit: 'Sign addendum', body: field('Addendum', 'text', { rows: 5, required: true, hint: 'The signed note stays as it was.' }), onSubmit: (f) => { commit('Addendum signed', P(id).name, '', () => { P(id).notes.find((n) => n.id === nid).addenda.push({ at: now(), by: MC.user().id, text: f.text }); }, { p: id }); } }); };
@@ -240,7 +240,11 @@
     },
     notes: (p) => p.notes.length ? [...p.notes].reverse().map((n) => h`<article class="card"><h2>${n.type}</h2><p class="muted small">Signed by ${U(n.by)}, ${MC.stamp(n.at)}</p><pre class="note">${n.text}</pre>${n.addenda.map((a) => h`<div class="addendum"><p class="small muted">Addendum, ${U(a.by)}, ${MC.stamp(a.at)}</p><pre class="note">${a.text}</pre></div>`)}${ui.btn('addendum', 'Add addendum', { id: p.id, nid: n.id }, 'sm ghost')}</article>`) : ui.empty('No notes yet', 'Templates pull in the latest vitals and results.', ui.btn('note', 'Write a note', { id: p.id }, 'primary')),
     timeline: (p) => {
-      const ev = MC.S.audit.filter((e) => e.p === p.id && e.a !== 'Chart opened').map((e) => ({ t: e.t, a: e.a, d: e.d, u: e.u }));
+      const e = p.enc, ev = [{ t: e.arrived, a: 'Arrived', d: `${e.complaint}, ${e.mode.toLowerCase()}` }], add = (t, a, d, by) => t && ev.push({ t, a, d, u: by && U(by) });
+      add(e.triaged, 'Triaged', 'ESI ' + e.esi); add(e.seen, 'Seen by a physician', '', e.provider);
+      p.vitals.forEach((v) => add(v.at, 'Vitals', `HR ${v.hr}, BP ${v.sbp}/${v.dbp}, RR ${v.rr}, SpO₂ ${v.spo2}%, ${v.temp.toFixed(1)} °C`, v.by)); p.notes.forEach((n) => add(n.at, n.type, 'signed', n.by));
+      p.orders.forEach((o) => { add(o.at, 'Ordered', [o.name, o.dose].filter(Boolean).join(' '), o.by); if (o.result) add(o.result.at, 'Result', o.name, o.result.by); (o.admin || []).forEach((a) => add(a.at, `Dose ${a.action}`, `${o.name} ${o.dose}`, a.by)); });
+      MC.S.audit.filter((x) => x.p === p.id && /^(Bed|Care|Disposition|Visit|New visit|Details|Escalation|Surgery|Code started|Medication stopped|Order cancelled|Handoff)/.test(x.a)).forEach((x) => ev.push({ t: x.t, a: x.a, d: x.d, u: x.u })); ev.sort((x, y) => x.t - y.t);
       return h`<ol class="tl">${ev.reverse().map((e) => h`<li><time class="mono">${MC.stamp(e.t)}</time><div><strong>${e.a}</strong> ${e.d}<span class="muted small"> ${e.u}</span></div></li>`)}</ol>`;
     },
   };

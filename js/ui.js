@@ -5,7 +5,7 @@
   const $ = (q, el = document) => el.querySelector(q);
 
   const I = {
-    home: 'M3 11l9-7 9 7v9h-6v-6H9v6H3z', radio: 'M12 13a1 1 0 100-2 1 1 0 000 2zM8 16a6 6 0 010-8M16 8a6 6 0 010 8M5 19a10 10 0 010-14M19 5a10 10 0 010 14', board: 'M3 5h18v14H3zM3 10h18M9 10v9',
+    truck: 'M2 6h12v11H2zM14 10h4l4 4v3h-8M7 19a2 2 0 100-4 2 2 0 000 4zM17 19a2 2 0 100-4 2 2 0 000 4zM5 10h6M8 8v4', home: 'M3 11l9-7 9 7v9h-6v-6H9v6H3z', radio: 'M12 13a1 1 0 100-2 1 1 0 000 2zM8 16a6 6 0 010-8M16 8a6 6 0 010 8M5 19a10 10 0 010-14M19 5a10 10 0 010 14', board: 'M3 5h18v14H3zM3 10h18M9 10v9',
     bed: 'M3 6v13M3 15h18v4M21 15v-2a3 3 0 00-3-3h-7v5M7 12a1.5 1.5 0 100-3 1.5 1.5 0 000 3', people: 'M9 11a3.5 3.5 0 100-7 3.5 3.5 0 000 7zM2.5 20a6.5 6.5 0 0113 0M16 4.500a3.500 3.500 0 010 6.500M18 14a6 6 0 013.500 6',
     flask: 'M9 3h6M10 3v6l-5 9a2 2 0 002 3h10a2 2 0 002-3l-5-9V3M7.500 15h9', knife: 'M4 20l9-9M13 11l3 3c4-3 5-7 4-10-3 0-6 3-7 7z', pulse: 'M2 12h5l2-6 4 13 3-9 1.500 2H22',
     swap: 'M4 8h14l-4-4M20 16H6l4 4', book: 'M5 4h13v16H6.500A1.500 1.500 0 015 18.500zM9 8h5M9 12h5', chart: 'M4 4v16h16M8 16v-4M12 16V8M16 16v-6', shield: 'M12 3l8 3v6c0 5-3.500 8-8 9-4.500-1-8-4-8-9V6zM9 12l2 2 4-4',
@@ -15,11 +15,14 @@
 
   let toastTimer;
   const toast = (msg, kind = 'ok') => {
+    toast.at = Date.now();
     const t = $('#toast'); t.textContent = msg; t.className = 'show ' + kind;
     // A modal dialog sits in the top layer; a popover toast is promoted above it.
     if (t.showPopover) { try { t.hidePopover(); } catch (e) { /* not open */ } t.showPopover(); }
     clearTimeout(toastTimer); toastTimer = setTimeout(() => { t.className = ''; if (t.hidePopover) try { t.hidePopover(); } catch (e) { /* closed */ } }, kind === 'bad' ? 7000 : 3200);
   };
+
+  const hush = () => { const t = $('#toast'); if (Date.now() - toast.at > 600) { t.className = ''; if (t.hidePopover) try { t.hidePopover(); } catch (e) { /* closed */ } } };
 
   /* dialog({ title, body, submit, onSubmit(data, form) }). Returning false keeps it open. */
   const dialog = ({ title, body, submit = 'Save', onSubmit, wide, danger, onOpen, onClose }) => {
@@ -32,12 +35,14 @@
     const form = $('form', d), err = $('.form-err', d);
     const data = () => { const o = {}; new FormData(form).forEach((v, k) => { o[k] = k in o ? [].concat(o[k], v) : v; }); return o; };
     const fail = (m) => { err.textContent = m; err.hidden = false; return false; };
-    form.addEventListener('submit', (e) => {
+    form.addEventListener('submit', async (e) => {
       e.preventDefault(); if (!onSubmit) return d.close();
       err.hidden = true;
       const bad = [...form.elements].find((x) => x.willValidate && !x.checkValidity());
       if (bad) { bad.focus(); return fail(`${(bad.closest('.field')?.querySelector('.lab')?.textContent || 'This field').trim()}: ${bad.validationMessage}`); }
-      if (onSubmit(data(), { form, fail, el: d }) !== false) d.close();
+      const go = $('footer .btn:last-child', d); go.disabled = true;
+      try { if ((await onSubmit(data(), { form, fail, el: d })) !== false) d.close(); } catch (x) { console.error(x); fail(x.message); }
+      go.disabled = false;
     });
     d.addEventListener('click', (e) => { if (e.target.closest('[data-close]')) d.close(); });
     d.addEventListener('close', () => { if (onClose) onClose(data()); d.remove(); });
@@ -53,7 +58,7 @@
     let c;
     if (o.options) c = h`<select name="${name}"${raw(a)}>${o.options.map((x) => { const [v, t] = Array.isArray(x) ? x : [x, x]; return h`<option value="${v}"${raw(String(v) === String(o.value ?? '') ? ' selected' : '')}>${t}</option>`; })}</select>`;
     else if (o.rows) c = h`<textarea name="${name}" rows="${o.rows}"${raw(a)} placeholder="${o.ph || ''}">${o.value ?? ''}</textarea>`;
-    else c = h`<input name="${name}" type="${o.type || 'text'}" value="${o.value ?? ''}" placeholder="${o.ph || ''}"${raw(a)}${raw(['min', 'max', 'step', 'maxlength', 'inputmode', 'list'].filter((k) => o[k] !== undefined).map((k) => ` ${k}="${MC.esc(o[k])}"`).join(''))} autocomplete="off">`;
+    else c = h`<input name="${name}" type="${o.type || 'text'}" value="${o.value ?? ''}" placeholder="${o.ph || ''}"${raw(a)}${raw(['min', 'max', 'step', 'maxlength', 'inputmode', 'list'].filter((k) => o[k] !== undefined).map((k) => ` ${k}="${MC.esc(o[k])}"`).join(''))} autocomplete="${o.ac || 'off'}">`;
     return h`<label class="field ${o.cls || ''}"><span class="lab">${label}</span>${c}${o.hint && h`<small>${o.hint}</small>`}</label>`;
   };
   const check = (label, name, on) => h`<label class="check"><input type="checkbox" name="${name}" value="1"${raw(on ? ' checked' : '')}><span>${label}</span></label>`;
@@ -104,5 +109,5 @@
     </svg></figure>`;
   };
 
-  Object.assign(MC, { $, icon, toast, dialog, confirm, field, check, ui: { esi, pri, newsBadge, tag, since, who, link, empty, btn, head, seg, hbars, cols, trend } });
+  Object.assign(MC, { $, icon, toast, hush, dialog, confirm, field, check, ui: { esi, pri, newsBadge, tag, since, who, link, empty, btn, head, seg, hbars, cols, trend } });
 })();

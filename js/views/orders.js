@@ -91,11 +91,12 @@
     dialog({ title: `${o.name} ${o.dose} ${o.route}`, submit: 'Chart dose', body: h`<p><strong>${p.name}</strong>, born ${p.dob}. Allergies: ${p.allergies.map((a) => a.name).join(', ') || (p.nka ? 'none known' : 'not recorded')}.</p>
       ${lastGiven && h`<p class="muted small">Last given ${MC.stamp(lastGiven.at)}, ${MC.dur(now() - lastGiven.at)} ago.</p>`}${early && h`<p class="callout">Next dose is due ${MC.stamp(due)}. Giving it now needs a reason.</p>`}${again && h`<p class="callout">This was ordered once and has been given. Another dose needs a reason.</p>`}${o.cosign && h`<p class="callout">A physician has not co-signed this order yet.</p>`}
       ${field('Action', 'action', { options: [['given', 'Given'], ['held', 'Held'], ['refused', 'Patient refused']] })}${field('Last 4 digits of the wristband MRN', 'mrn', { inputmode: 'numeric', maxlength: 8, hint: 'Scan or type it from the patient, not from the screen' })}
-      ${o.high && field('Second checker (high-alert medication)', 'second', { options: [['', 'Choose'], ...MC.S.users.filter((u) => u.id !== me && ['nurse', 'physician', 'admin'].includes(u.role)).map((u) => [u.id, u.name])] })}${field('Note or reason', 'note', {})}`,
-      onSubmit: (f, { fail }) => {
+      ${o.high && field('Second checker (high-alert medication)', 'second', { options: [['', 'Choose'], ...MC.S.users.filter((u) => u.active && u.id !== me && ['nurse', 'physician', 'admin'].includes(u.role)).map((u) => [u.id, u.name])], hint: 'They check the drug, dose and patient, then type their own password' })}${o.high && field('Second checker’s password', 'spw', { type: 'password', ac: 'off' })}${field('Note or reason', 'note', {})}`,
+      onSubmit: async (f, { fail }) => {
         if (f.action === 'given') {
           if (f.mrn.trim().slice(-4) !== p.mrn.slice(-4)) return fail('The wristband number does not match this patient. Stop and check identity.');
           if (o.high && !f.second) return fail('A second person must check this medication.');
+          if (o.high && !(await MC.auth.vouch(f.second, f.spw))) return fail('The second checker’s password is not right.');
           if ((early || again) && !f.note.trim()) return fail('Give a reason for this dose.');
         } else if (!f.note.trim()) return fail('Say why the dose was not given.');
         commit('Dose ' + f.action, p.name, `${o.name} ${o.dose}${f.note ? ': ' + f.note : ''}`, () => { const x = O(id, oid); if (x.status !== 'active') throw new Error('this order was stopped'); x.admin.push({ at: now(), by: me, action: f.action, note: f.note.trim(), ...(f.second ? { second: f.second } : {}) }); }, { p: id });
