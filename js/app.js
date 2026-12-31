@@ -1,0 +1,90 @@
+/* Shell: navigation, rendering, search palette, event wiring. */
+(() => {
+  'use strict';
+  const { h, raw, $, icon, ui, P } = MC, A = MC.actions;
+  const NAV = [['overview', 'Overview', 'home'], ['dispatch', 'Dispatch', 'radio'], ['ed', 'ED board', 'board'], ['beds', 'Beds', 'bed'], ['patients', 'Patients', 'people'], ['orders', 'Orders', 'flask'], ['surgery', 'Surgery', 'knife'], ['code', 'Code recorder', 'pulse'], ['handoff', 'Handoff', 'swap'], ['logbook', 'Logbook', 'book'], ['reports', 'Reports', 'chart'], ['audit', 'Audit log', 'shield'], ['settings', 'Settings', 'gear']];
+  const route = () => { const [r, a, b] = location.hash.replace(/^#\//, '').split('/'); return { r: MC.views[r] ? r : 'overview', a, b }; };
+  let shown = '';
+
+  const picker = () => h`<main class="who"><div class="whobox"><p class="brand">MedicalCAD</p><h1>Who’s working?</h1><p class="muted">Every action is logged under this name.</p><ul>${MC.S.users.map((u) => h`<li><button type="button" data-act="be" data-id="${u.id}"><b>${u.name}</b><small>${MC.ROLES[u.role].label}</small></button></li>`)}</ul>${MC.S.demo && h`<p class="small muted">Demonstration with fictional patients. Start with ${MC.S.users[0].name} to see everything. Don’t enter real patient information.</p>`}</div></main>`;
+
+  MC.render = () => {
+    const root = $('#app'), u = MC.user();
+    if (!u) { root.innerHTML = MC.out(picker()); shown = ''; document.title = 'MedicalCAD'; return; }
+    const { r, a, b } = route(), key = [r, a, b].join('/'), same = key === shown, act = document.activeElement;
+    const keep = same ? [...root.querySelectorAll('[data-keep]')].map((e) => [e.id, e.value]) : [];
+    const foc = same && act && root.contains(act) ? { id: act.id, s: act.selectionStart, e: act.selectionEnd, sel: act.dataset.act ? '[data-act="' + act.dataset.act + '"]' + ['id', 'oid', 'unit', 'k', 'v', 'bed'].filter((k) => act.dataset[k]).map((k) => `[data-${k}="${CSS.escape(act.dataset[k])}"]`).join('') : '' } : null;
+    const scr = same ? [...root.querySelectorAll('.tablewrap,.queue,.units,.rail nav')].map((e) => [e.scrollLeft, e.scrollTop]) : [];
+    MC.after = null;
+    let body; try { body = MC.views[r](a, b); } catch (e) { console.error(e); body = ui.empty('This page could not be shown', e.message, h`<a class="btn" href="#/overview">Back to overview</a>`); }
+    const crit = MC.attention().filter((x) => x.sev === 0).length, code = MC.S.codes.find((c) => !c.ended), cur = r === 'patient' ? 'patients' : r;
+    root.innerHTML = MC.out(h`<a class="skip" href="#main" data-act="skip">Skip to content</a><aside class="rail"><a class="brand" href="#/overview">MedicalCAD</a><nav aria-label="Main">${NAV.map(([k, l, i]) => h`<a href="#/${k}"${raw(k === cur ? ' aria-current="page"' : '')}>${icon(i)}<span>${l}</span>${k === 'overview' && crit ? h`<em title="${crit} urgent">${crit}</em>` : k === 'code' && code ? h`<em>Live</em>` : ''}</a>`)}</nav></aside>
+      <div class="col-main"><header class="top"><button type="button" class="iconbtn menu" data-act="menu" aria-label="Menu">${icon('menu')}</button><button type="button" class="find" data-act="find">${icon('search')}<span>Find a patient or action</span><kbd>Ctrl K</kbd></button>${MC.S.demo && h`<span class="demo">Demo, fictional patients</span>`}<span class="mono now" data-now>${MC.clock(Date.now())}</span><button type="button" class="me" data-act="switch"><b>${u.name}</b><small>${MC.ROLES[u.role].label}</small></button></header>
+      ${code && r !== 'code' && h`<a class="codebar" href="#/code">Code running <b class="mono" data-mmss="${code.started}">${MC.mmss(Date.now() - code.started)}</b> Open recorder</a>`}<main id="main" class="v-${r}" tabindex="-1">${body}</main></div>`);
+    document.title = `${r === 'patient' && P(a) ? 'Chart' : (NAV.find((n) => n[0] === r) || [, ''])[1]} · MedicalCAD`;
+    keep.forEach(([id, v]) => { const e = document.getElementById(id); if (e) e.value = v; });
+    if (same) [...root.querySelectorAll('.tablewrap,.queue,.units,.rail nav')].forEach((e, i) => { if (scr[i]) [e.scrollLeft, e.scrollTop] = scr[i]; });
+    if (foc) { const e = foc.id ? document.getElementById(foc.id) : foc.sel && root.querySelector(foc.sel); if (e) { e.focus({ preventScroll: true }); if (foc.s !== null && foc.s !== undefined && e.setSelectionRange) try { e.setSelectionRange(foc.s, foc.e); } catch (x) { /* not a text field */ } } }
+    if (!same) { window.scrollTo(0, 0); document.body.classList.remove('nav-open'); }
+    shown = key; tick(); if (MC.after) MC.after();
+  };
+
+  /* Timers repaint themselves; the page is only redrawn when data changes, or once a minute. */
+  const tick = () => {
+    const n = Date.now();
+    document.querySelectorAll('[data-now]').forEach((e) => { e.textContent = MC.clock(n); });
+    document.querySelectorAll('[data-since]').forEach((e) => { const m = (n - e.dataset.since) / 60000, w = Number(e.dataset.warn), b = Number(e.dataset.bad); e.textContent = MC.dur(n - e.dataset.since); e.classList.toggle('t-bad', b > 0 && m >= b); e.classList.toggle('t-warn', w > 0 && m >= w && !(b > 0 && m >= b)); });
+    document.querySelectorAll('[data-mmss]').forEach((e) => { e.textContent = MC.mmss(n - e.dataset.mmss); });
+    document.querySelectorAll('[data-from]').forEach((e) => { if (!e.dataset.from) return; const left = Number(e.dataset.cycle) - (n - e.dataset.from); $('b', e).textContent = left > 0 ? MC.mmss(left + 999) : 'Now'; e.classList.toggle('due', left <= 0); });
+    MC.tickMap();
+  };
+  setInterval(tick, 1000);
+  setInterval(() => { if (MC.user() && !document.querySelector('dialog[open]')) MC.render(); }, 60000);
+  setInterval(() => { if (MC.sim && MC.user()) MC.simStep(); }, 4000);
+
+  Object.assign(A, {
+    be: ({ id }) => { MC.setUser(id); MC.commit('Signed in', MC.user().name, MC.ROLES[MC.user().role].label); },
+    switch: () => { MC.commit('Signed out', MC.user().name, '', null, { quiet: true }); MC.setUser(null); MC.render(); },
+    'set-tab': ({ k, v }) => { MC.tab[k] = v; MC.render(); }, print: () => window.print(), menu: () => document.body.classList.toggle('nav-open'), skip: () => $('#main').focus(),
+    theme: ({ v }) => { if (v === 'auto') localStorage.removeItem('medicalcad.theme'); else localStorage.setItem('medicalcad.theme', v); MC.applyTheme(); MC.render(); },
+    find: () => {
+      if ($('dialog[open]')) return;
+      const acts = [['Register a patient', 'register'], ['New call', 'new-incident'], ['New logbook entry', 'new-log'], ['Start a code', 'code-start'], ['Schedule a case', 'new-case'], ['Switch user', 'switch']];
+      MC.dialog({ title: 'Find', body: h`<input type="search" id="pal" class="search" autofocus placeholder="Name, MRN, bed, page or action" aria-label="Find" autocomplete="off"><div class="picks" id="palr"></div>`, onOpen: (d) => {
+        const q = $('#pal', d), out = $('#palr', d); let sel = 0;
+        const draw = () => {
+          const t = q.value.toLowerCase().trim(), ok = (s) => s.toLowerCase().includes(t);
+          const rows = [...(t ? MC.S.patients.filter((p) => ok(p.name) || p.mrn.includes(t) || ok((MC.bedOf(p) || {}).id || '-')).slice(0, 8).map((p) => [p.name, `${ui.who(p).__raw}, MRN ${p.mrn}, ${(MC.bedOf(p) || {}).id || (p.enc.status === 'discharged' ? 'discharged' : 'waiting')}`, '#/patient/' + p.id]) : []), ...acts.filter(([l]) => ok(l)).map(([l, x]) => [l, 'Action', x]), ...NAV.filter(([, l]) => ok(l)).map(([k, l]) => [l, 'Page', '#/' + k])];
+          sel = Math.min(sel, Math.max(0, rows.length - 1));
+          out.innerHTML = MC.out(rows.length ? rows.map(([l, s, go], i) => h`<button type="button" data-go="${go}" class="${i === sel ? 'on' : ''}"><span>${l}</span><small>${s}</small></button>`) : h`<p class="muted">Nothing matches.</p>`);
+        };
+        const go = (g) => { d.close(); if (g.startsWith('#')) location.hash = g; else A[g]({}); };
+        q.addEventListener('input', () => { sel = 0; draw(); });
+        q.addEventListener('keydown', (e) => { if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); sel = Math.max(0, sel + (e.key === 'ArrowDown' ? 1 : -1)); draw(); const s = $('.on', out); if (s) s.scrollIntoView({ block: 'nearest' }); } if (e.key === 'Enter') { e.preventDefault(); const s = $('.on', out); if (s) go(s.dataset.go); } });
+        out.addEventListener('click', (e) => { const b = e.target.closest('[data-go]'); if (b) go(b.dataset.go); }); draw();
+      } });
+    },
+  });
+
+  document.addEventListener('click', (e) => {
+    const el = e.target.closest('[data-act]');
+    if (el) { if (el.dataset.act === 'skip') e.preventDefault(); if (!el.closest('dialog')) return A[el.dataset.act]({ ...el.dataset }); }
+    if (document.body.classList.contains('nav-open') && !e.target.closest('.rail')) document.body.classList.remove('nav-open');
+    MC.mapClick(e);
+  });
+  let deb; document.addEventListener('input', (e) => { const k = e.target.dataset.input; if (k) { MC.tab[k] = e.target.value; clearTimeout(deb); deb = setTimeout(MC.render, 120); } });
+  document.addEventListener('change', (e) => { const k = e.target.dataset.change; if (!k) return; if (k === 'sim') { if (!MC.can('dispatch')) { e.target.checked = false; return MC.need('dispatch'); } MC.sim = e.target.checked; MC.toast(MC.sim ? 'Simulation on. It changes the data every few seconds.' : 'Simulation off'); } else { MC.tab[k] = e.target.value; MC.render(); } });
+  document.addEventListener('submit', (e) => { if (e.target.dataset.form === 'cmd') { e.preventDefault(); MC.cmdSubmit($('#cmd')); } });
+  document.addEventListener('keydown', (e) => {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); if (MC.user()) A.find(); }
+    if (e.target.id === 'cmd') MC.cmdKey(e);
+    if (e.key === '/' && !/INPUT|TEXTAREA|SELECT/.test(e.target.tagName) && $('#cmd')) { e.preventDefault(); $('#cmd').focus(); }
+  });
+  /* chart tooltips */
+  const tip = $('#tip'), show = (e) => { const t = e.target.closest && e.target.closest('[data-tip]'); if (!t) { tip.hidden = true; return; } tip.textContent = t.dataset.tip; tip.hidden = false; const r = t.getBoundingClientRect(), w = tip.offsetWidth; tip.style.left = Math.max(6, Math.min(innerWidth - w - 6, r.left + r.width / 2 - w / 2)) + 'px'; tip.style.top = (r.top > 44 ? r.top + scrollY - tip.offsetHeight - 6 : r.bottom + scrollY + 6) + 'px'; };
+  document.addEventListener('pointerover', show); document.addEventListener('focusin', show); window.addEventListener('hashchange', () => { tip.hidden = true; MC.render(); });
+
+  MC.applyTheme = window.MC_applyTheme;
+  MC.load(); MC.render();
+  if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(() => {});
+})();

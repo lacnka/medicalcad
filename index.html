@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="description" content="Hospital operations in one place: ambulance dispatch, ED board, beds, charts, orders and a tamper-evident log.">
+<meta name="theme-color" content="#12332b">
+<title>MedicalCAD</title>
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="stylesheet" href="css/app.css">
+<script src="js/theme.js"></script>
+</head>
+<body>
+<div id="app"><noscript>MedicalCAD needs JavaScript.</noscript></div>
+<div id="toast" role="status" popover="manual"></div>
+<div id="tip" role="tooltip" hidden></div>
+<script src="js/core.js"></script>
+<script src="js/clinical.js"></script>
+<script src="js/seed.js"></script>
+<script src="js/ui.js"></script>
+<script src="js/views/patients.js"></script>
+<script src="js/views/orders.js"></script>
+<script src="js/views/dispatch.js"></script>
+<script src="js/views/floor.js"></script>
+<script src="js/views/records.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>
