@@ -198,7 +198,7 @@
       staff: (g, r, i) => {
         const name = nameIn(g); if (!name) bad('No name'); const role = g('role'); if (!role) bad('No role'); const R = Object.keys(MC.ROLES).find((k) => lo(role) === k || lo(role) === lo(MC.ROLES[k].label)) || (ROLE.find(([re]) => re.test(role)) || [])[1];
         if (!R) bad(`Role “${role}” isn’t one of: ${Object.values(MC.ROLES).map((x) => x.label.toLowerCase()).join(', ')}`);
-        const ascii = (t) => t.normalize('NFD').replace(/[^\x20-\x7e]/g, '').toLowerCase(); let u = MC.auth.cleanName(ascii(g('username')).split('@')[0].replace(/^.*\\/, '').replace(/\s+/g, '.'));
+        const ascii = (t) => t.replace(/đ/g, 'd').replace(/Đ/g, 'D').normalize('NFD').replace(/[^\x20-\x7e]/g, '').toLowerCase(); let u = MC.auth.cleanName(ascii(g('username')).split('@')[0].replace(/^.*\\/, '').replace(/\s+/g, '.'));
         if (!u) { const w = ascii(name).replace(/^(dr|mr|mrs|ms|prof)\.?\s+/, '').replace(/[^a-z .-]/g, '').split(/\s+/).filter(Boolean); const base = (w.length > 1 ? `${w[0]}.${w[w.length - 1]}` : w[0] || '').slice(0, 28); if (s.users.some((x) => x.name === name && !x.demo)) return false; u = base; for (let n = 2; s.users.some((x) => x.username === u); n++) u = base + n; }
         else if (s.users.some((x) => x.username === u)) return false;
         const e = MC.auth.nameProblem(u); if (e) bad(`Username “${u}”: ${e}`);
@@ -209,7 +209,7 @@
       units: (g) => {
         const u = g('id').toUpperCase().replace(/\s+/g, ''); if (!u) bad('No call sign'); if (!/^[A-Z0-9-]{1,12}$/.test(u)) bad(`Call sign “${u}” needs up to 12 letters, numbers and dashes`); if (s.units.some((x) => x.id === u)) return false;
         const t = g('type'), type = /heli|air|hems|rotor/i.test(t) ? 'Helicopter' : /super|command|chief/i.test(t) ? 'Supervisor' : /als|advanced|paramedic|micu|critical/i.test(t) ? 'ALS' : 'BLS'; if (type === 'BLS' && !/bls|basic|emt/i.test(t)) g.warn(`${u}: ${t ? `type “${t}” not recognised` : 'no type'}, set to BLS`);
-        const la = g.n('lat', -90, 90), ln = g.n('lng', -180, 180); s.units.push({ id: u, type, post: la !== undefined && ln !== undefined ? { lat: la, lng: ln } : null, status: 'available', since: at, inc: null, crew: null, from: null, to: null, eta: 0, ...tag });
+        const la = g.n('lat', -90, 90), ln = g.n('lng', -180, 180); const post = la !== undefined && ln !== undefined ? { lat: la, lng: ln } : null; s.units.push({ id: u, type, post, status: 'available', since: at, inc: null, crew: null, from: post, to: post, eta: 0, ...tag });
       },
       patients: (g) => {
         const name = nameIn(g); if (!name) bad('No name'); const d = g.day('dob', true), m = g('mrn'), old = m ? byMrn.get(lo(m)) && byMrn.get(lo(m))[0] : d && (byWho.get(lo(name) + '|' + d.day) || [])[0];
